@@ -332,3 +332,7 @@ side — nothing about how rows are written changed, since audit rows are immuta
 Pagination is deliberately not built yet: the window *is* the unit, and the page says how
 many events it dropped when a window overflows the page size rather than letting a truncated
 list read as the whole day.
+
+## 9. Follow-up — link-only alert emails (#32)
+
+`WorkspaceSettings.alert_emails_link_only` (default false, admin-only under `/workspace-settings`) makes alert and risk-acknowledgement emails carry a portal link and never a PDF/CSV attachment, so no report content reaches the SMTP provider. `Project.alert_emails_link_only` is its nullable twin (set through `PUT /projects/{id}/policy`); `workspace_settings_service.effective_alert_email_policy` is the sole resolver and is tighten-only: a project True wins, a project False or None never loosens a workspace True. Enforced in `alert_service._safe_emails` (the PDF is not even rendered) and `risk_acknowledgement_service._send_all`; delivery outcomes (`not_configured`, `sent`, `failed`) are unchanged.

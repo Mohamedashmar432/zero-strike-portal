@@ -190,6 +190,24 @@ async def effective_remediation_policy(project: Project | None) -> RemediationPo
 
 
 @dataclass(frozen=True)
+class AlertEmailPolicy:
+    #: True: emails carry a portal link and no PDF/CSV attachment.
+    link_only: bool
+    #: Whether the project's own setting changed the result (it tightened the workspace's).
+    overridden: bool
+
+
+async def effective_alert_email_policy(project: Project | None) -> AlertEmailPolicy:
+    """Alert-email attachment policy. Tighten-only, resolved at read time: a project True wins, a
+    project False/None never loosens a workspace True."""
+    ws = await get_workspace_settings()
+    floor = bool(ws.alert_emails_link_only)
+    chosen = project.alert_emails_link_only if project is not None else None
+    link_only = floor or bool(chosen)
+    return AlertEmailPolicy(link_only=link_only, overridden=link_only != floor)
+
+
+@dataclass(frozen=True)
 class LiveAlertPolicy:
     enabled: bool
     #: "critical" | "high" | "medium" | "off". "off" never meets any severity.

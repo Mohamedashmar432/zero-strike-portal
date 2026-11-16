@@ -47,6 +47,10 @@ class Project(Document):
     auto_fix_enabled: bool | None = None
     auto_fix_confidence_threshold: float | None = None
 
+    # Link-only alert emails: None = inherit. True forces link-only; False never loosens a workspace True
+    # (effective_alert_email_policy enforces that at read time).
+    alert_emails_link_only: bool | None = None
+
     # Live dependency alerts: None = inherit the workspace minimum. "off" silences them for this project.
     # A project may only tighten the workspace floor; effective_live_alert_policy enforces that at read time.
     live_alert_min_severity: Literal["critical", "high", "medium", "off"] | None = None

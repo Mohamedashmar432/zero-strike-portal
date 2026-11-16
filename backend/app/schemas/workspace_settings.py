@@ -26,6 +26,7 @@ class WorkspaceSettingsResponse(BaseModel):
     project_byok_enabled: bool
     finding_review_required: bool
     risk_acceptance_review_required: bool
+    alert_emails_link_only: bool
     scan_enable_secrets: bool
     scan_enable_sca: bool
     scan_enable_framework_checks: bool
@@ -80,6 +81,8 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     # Exemption policy, so admin-only with no project twin.
     finding_review_required: bool | None = None
     risk_acceptance_review_required: bool | None = None
+    # Privacy policy, admin-only; a project may only tighten it via /projects/{id}/policy.
+    alert_emails_link_only: bool | None = None
     # Checked against real active admins in the router (needs the database).
     signup_notify_admin_ids: list[str] | None = None
 
@@ -105,6 +108,7 @@ class ProjectPolicyResponse(BaseModel):
     auto_fix_enabled: bool | None
     auto_fix_confidence_threshold: float | None
     report_template: str | None
+    alert_emails_link_only: bool | None = None
 
     # resolved values, after workspace defaults and the tighten-only rule
     effective_scan_enable_secrets: bool
@@ -120,6 +124,7 @@ class ProjectPolicyResponse(BaseModel):
     effective_auto_fix_enabled: bool
     effective_auto_fix_confidence_threshold: float
     effective_report_template: str
+    effective_alert_emails_link_only: bool = False
 
     # workspace values, so the UI can name what is being inherited from
     workspace_auto_fix_enabled: bool
@@ -142,5 +147,6 @@ class ProjectPolicyUpdateRequest(BaseModel):
     compliance_evidence_retention_days: int | None = Field(default=None, ge=1, le=3650)
     auto_fix_enabled: bool | None = None
     auto_fix_confidence_threshold: float | None = Field(default=None, ge=0, le=100)
+    alert_emails_link_only: bool | None = None
 
     _check_frameworks = field_validator("compliance_frameworks")(_validate_frameworks)

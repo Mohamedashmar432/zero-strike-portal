@@ -204,11 +204,22 @@ async def _safe_emails(
     addresses: list[str], title: str, text: str, link: str | None, project_id: str, meta: dict, scan_id: str | None
 ) -> str:
     """Returns "sent" when at least one address was accepted, else "failed" (same rule as the audit row)."""
-    pdf = await _render_pdf(scan_id) if scan_id else None
+    link_only = False
+    try:
+        policy = await workspace_settings_service.effective_alert_email_policy(
+            await workspace_settings_service.load_project(project_id)
+        )
+        link_only = policy.link_only
+    except Exception:
+        logger.warning("alert email policy lookup failed", exc_info=True)
+    # Link-only: nothing is rendered, so no report content can reach the SMTP provider.
+    pdf = await _render_pdf(scan_id) if scan_id and not link_only else None
 
     def _send() -> int:
         body = f"{text}\n\n{_absolute(link)}" if link else text
-        if scan_id and pdf is None:
+        if scan_id and link_only:
+            body += "\n\n(Link-only alert emails are on: no report is attached; open the link above to view it.)"
+        elif scan_id and pdf is None:
             body += "\n\n(The PDF report could not be attached; open the link above to view it.)"
         failed = 0
         for address in addresses:
@@ -227,7 +238,7 @@ async def _safe_emails(
     await _audit(
         "Alert Sent" if failed < len(addresses) else "Alert Failed",
         project_id,
-        {**meta, "channel": "email", "recipients": len(addresses), "failed": failed, "pdf_attached": pdf is not None},
+        {**meta, "channel": "email", "recipients": len(addresses), "failed": failed, "pdf_attached": pdf is not None, "link_only": link_only},
     )
     return "sent" if failed < len(addresses) else "failed"
 

@@ -80,6 +80,7 @@ function WorkspaceDefaultsCard() {
         compliance_evidence_retention_days: body.compliance_evidence_retention_days,
         finding_review_required: body.finding_review_required,
         risk_acceptance_review_required: body.risk_acceptance_review_required,
+        alert_emails_link_only: body.alert_emails_link_only,
       }),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.settings.workspace(), updated);
@@ -174,6 +175,22 @@ function WorkspaceDefaultsCard() {
                 justification. When off, it is accepted immediately; when on, a portal admin must
                 accept it first. Independent of the false-positive switch above. Flipping this never
                 changes pending or accepted requests.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4"
+              checked={form.alert_emails_link_only}
+              onChange={(e) => setForm({ ...form, alert_emails_link_only: e.target.checked })}
+            />
+            <span>
+              <span className="block text-sm font-medium">Link-only alert emails</span>
+              <span className="block text-xs text-muted-foreground">
+                Alert and risk-acknowledgement emails carry a portal link and never a PDF or CSV
+                attachment, so no report content is sent to the mail provider. A project can turn
+                this on for itself but cannot turn it off.
               </span>
             </span>
           </label>

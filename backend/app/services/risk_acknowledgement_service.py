@@ -29,7 +29,7 @@ from app.models.project import Project
 from app.models.risk_acknowledgement import AckItem, AckRecipient, RiskAcknowledgementBatch
 from app.models.user import User
 from app.models.vulnerability import Vulnerability
-from app.services import audit_service, email_service, notification_service, pdf_report_service
+from app.services import audit_service, email_service, notification_service, pdf_report_service, workspace_settings_service
 
 logger = structlog.get_logger(__name__)
 
@@ -233,7 +233,12 @@ async def create_and_send(
 async def _send_all(batch: RiskAcknowledgementBatch, project_name: str, tokens: dict[int, str]) -> None:
     """Deliver to the recipients named in `tokens` (index -> raw token), then persist each outcome."""
     attachments = None
-    if settings.smtp_host and tokens:
+    link_only = (
+        await workspace_settings_service.effective_alert_email_policy(
+            await workspace_settings_service.load_project(batch.project_id)
+        )
+    ).link_only
+    if settings.smtp_host and tokens and not link_only:
         items = batch.items
         pdf = await pdf_report_service.render_risk_acceptance_pdf(project_name, items, batch.created_at)
         attachments = [
@@ -256,7 +261,7 @@ async def _send_all(batch: RiskAcknowledgementBatch, project_name: str, tokens: 
             continue
         try:
             await asyncio.wait_for(
-                asyncio.to_thread(_send_one, r.email, project_name, batch, raw, attachments), remaining
+                asyncio.to_thread(_send_one, r.email, project_name, batch, raw, attachments, link_only), remaining
             )
             r.delivery = "sent"
             r.send_count += 1
@@ -268,14 +273,18 @@ async def _send_all(batch: RiskAcknowledgementBatch, project_name: str, tokens: 
     await batch.save()
 
 
-def _send_one(to: str, project_name: str, batch: RiskAcknowledgementBatch, raw_token: str, attachments) -> None:
+def _send_one(to: str, project_name: str, batch: RiskAcknowledgementBatch, raw_token: str, attachments, link_only: bool = False) -> None:
     subject = f"Risk acceptance acknowledgement requested: {project_name}"
     text = (
         f"A thinkShield Portal administrator asks you to acknowledge {len(batch.items)} finding(s) in "
         f"{project_name} that were accepted as risk and no longer block CI.\n\n"
         + (f"Message from the administrator:\n{batch.message}\n\n" if batch.message else "")
-        + "The attached PDF and CSV list each accepted risk, who accepted it and why.\n\n"
-        f"Review and acknowledge:\n{_link(raw_token)}\n\n"
+        + (
+            "The linked page lists each accepted risk, who accepted it and why.\n\n"
+            if link_only
+            else "The attached PDF and CSV list each accepted risk, who accepted it and why.\n\n"
+        )
+        + f"Review and acknowledge:\n{_link(raw_token)}\n\n"
         f"The link works once and expires in {TOKEN_TTL_DAYS} days. If you did not expect this email, "
         "you can ignore it."
     )

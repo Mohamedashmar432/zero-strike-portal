@@ -11,6 +11,8 @@ export interface WorkspaceSettings {
   finding_review_required: boolean;
   /** Admin-only, independent of the false-positive switch: an accepted-risk request waits for an admin when true. */
   risk_acceptance_review_required: boolean;
+  /** Admin-only; a project may only tighten it. True: alert emails carry a portal link, never a PDF/CSV attachment. */
+  alert_emails_link_only: boolean;
   scan_enable_secrets: boolean;
   scan_enable_sca: boolean;
   scan_enable_framework_checks: boolean;
@@ -40,6 +42,7 @@ export type WorkspaceSettingsUpdate = Partial<
     | "signup_requires_approval"
     | "finding_review_required"
     | "risk_acceptance_review_required"
+    | "alert_emails_link_only"
     | "signup_notify_admin_ids"
   >
 >;

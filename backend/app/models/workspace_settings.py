@@ -46,6 +46,11 @@ class WorkspaceSettings(Document):
     # from the old default (off) to on for existing workspaces. Absent on stored documents until it runs.
     review_defaults_v2_applied: bool = False
 
+    # Privacy: when True, alert and risk-acknowledgement emails carry a portal link and never a PDF/CSV
+    # attachment (so no report content reaches the SMTP provider). Admin-only; a project may only tighten
+    # it (Project.alert_emails_link_only). Resolved by workspace_settings_service.effective_alert_email_policy.
+    alert_emails_link_only: bool = False
+
     # --- live dependency alerts (docs/LIVE_DEPENDENCY_ALERTS.md) ---------------
     # Alert a project when a newly published advisory affects a package in its dependency inventory.
     # Alerting policy, so admin-only; a project may only tighten the severity (Project.live_alert_min_severity).
