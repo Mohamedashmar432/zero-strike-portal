@@ -3,6 +3,8 @@ const ROLE_LABELS: Record<string, string> = {
   owner: "Project Admin",
   collaborator: "Member",
   user: "Normal User",
+  viewer: "Viewer",
+  auditor: "Auditor",
 };
 
 export function roleLabel(role: string): string {

@@ -19,7 +19,21 @@ _ctx: ContextVar[tuple[asyncio.Task | None, str | None, str | None] | None] = Co
 
 
 async def bind_request_context(request: Request) -> None:
+    _method.set((asyncio.current_task(), (getattr(request, "method", "") or "").upper()))
     _ctx.set((asyncio.current_task(), client_ip(request), request.headers.get("user-agent")))
+
+
+_method: ContextVar[tuple[asyncio.Task | None, str] | None] = ContextVar("request_method", default=None)
+
+
+def request_is_read_only() -> bool:
+    """True only when the running task is serving a GET/HEAD/OPTIONS request. Anything else -- a
+    mutating verb, no request at all, a task spawned from a handler -- is False, so the viewer role
+    (project_service.require_member) is default-deny."""
+    stored = _method.get()
+    if stored is None or stored[0] is not asyncio.current_task():
+        return False
+    return stored[1] in ("GET", "HEAD", "OPTIONS")
 
 
 def current() -> tuple[str | None, str | None]:

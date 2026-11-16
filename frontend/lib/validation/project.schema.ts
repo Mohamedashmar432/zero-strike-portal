@@ -8,6 +8,7 @@ export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 
 export const inviteMemberSchema = z.object({
   email: z.string().email(),
+  role: z.enum(["collaborator", "viewer"]),
 });
 export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
 

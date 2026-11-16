@@ -120,7 +120,7 @@ class ProjectResponse(BaseModel):
     legal_hold: bool = False
     created_at: datetime
     updated_at: datetime
-    my_role: Literal["owner", "collaborator", "admin"]
+    my_role: Literal["owner", "collaborator", "viewer", "admin", "auditor"]
     # Populated only on GET /projects/{id} (via project_stats_service) — None on the list/
     # create/update responses, which don't attach per-project aggregates to avoid N+1
     # queries; the projects list page uses the batched GET /projects/stats instead.

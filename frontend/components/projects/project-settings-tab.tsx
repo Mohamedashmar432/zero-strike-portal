@@ -9,6 +9,7 @@ import { ApiError } from "@/lib/api/client";
 import { deleteProject, getProject, updateProject } from "@/lib/api/projects";
 import { queryKeys } from "@/lib/api/query-keys";
 import { FAIL_ON_OPTIONS, type FailOn } from "@/lib/cicd-fail-on";
+import { ProjectAccessReportCard } from "@/components/projects/project-access-report-card";
 import { ProjectAiProviderCard } from "@/components/projects/project-ai-provider-card";
 import { ProjectAlertsCard } from "@/components/alerts/alert-cards";
 import { ProjectAiBudgetCard } from "@/components/projects/project-ai-budget-card";
@@ -170,6 +171,8 @@ export function ProjectSettingsTab({ projectId }: { projectId: string }) {
       {show(SECTIONS[8]) && <ProjectAlertsCard projectId={projectId} />}
 
       {show(SECTIONS[3]) && <ProjectPolicyCard projectId={projectId} />}
+
+      {!q && <ProjectAccessReportCard projectId={projectId} />}
 
       {show(SECTIONS[4]) && (
       <Card>

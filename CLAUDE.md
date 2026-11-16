@@ -67,6 +67,14 @@ background `asyncio.Task`.
 
 **TOTP MFA** (`services/mfa_service.py`, `routers/mfa.py`; see `docs/MFA.md`): optional per user. With MFA on, `POST /auth/login` returns `{mfa_required, mfa_token}` and no session; the `mfa_token` (5 min, `type: "mfa"`) is refused by `get_current_user` and redeemed only at `POST /auth/mfa/verify`, which is rate limited per IP and per user and rejects a replayed TOTP step. The secret is Fernet-encrypted (`security.encrypt_secret`), recovery codes are sha256 hashes consumed on use, and `mfa_required_for_admins` (default off) only flags `mfa_enrollment_required`, it never blocks sign-in. MCP/OAuth consent and SSO are not covered.
 
+**Roles beyond owner/collaborator/admin** (`docs/ROLES_AND_ACCESS.md`): a project `viewer` is a read-only member and
+`User.role == "auditor"` is a narrow portal-wide read role. `project_service.require_member` is **default-deny for
+viewers** (it admits one only on a GET/HEAD, read from `core/request_context`), so a new mutating route that uses it
+cannot admit a viewer; `allow_viewer=False` also refuses their reads (API key metadata). The auditor reaches only the
+audit log, the per-project access report and compliance audit reads (`require_auditor_or_admin`,
+`require_member_or_auditor`); it is not an admin for `mcp/auth.py`. `tests/test_roles_and_access.py` fails on any
+mutating route with no recognisable guard, so give a new route one (or list it there with a reason).
+
 **Project invites require a claim token, not just a matching email**
 (`services/auth_service.py: link_pending_invites`, `models/project_member.py`): registering with
 an allowed-domain address is not proof of mailbox ownership, so a pending `ProjectMember` (no

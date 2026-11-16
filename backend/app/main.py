@@ -22,11 +22,12 @@ from app.mcp import user_server as mcp_user_server
 from app.models.scan import Scan
 from app.db.mongo import close_mongo_connection, connect_to_mongo, get_database
 from app.routers import (
+    access_report,
     alerts,
     admin_ai_analytics,
     admin_data,
-    auto_fix_quota,
     admin_project_data,
+    auto_fix_quota,
     finding_reviews,
     admin_downloads,
     admin_mcp_tokens,
@@ -207,6 +208,7 @@ def create_app() -> FastAPI:
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(audit_logs.router, prefix="/api/v1")
     app.include_router(projects.router, prefix="/api/v1")
+    app.include_router(access_report.router, prefix="/api/v1")
     app.include_router(dashboard.router, prefix="/api/v1")
     app.include_router(api_keys.router, prefix="/api/v1")
     app.include_router(scans.router, prefix="/api/v1")
@@ -227,9 +229,9 @@ def create_app() -> FastAPI:
     app.include_router(admin_scanner_status.router, prefix="/api/v1")
     app.include_router(admin_scan_engine.router, prefix="/api/v1")
     app.include_router(admin_data.router, prefix="/api/v1")
+    app.include_router(admin_project_data.router, prefix="/api/v1")
     app.include_router(auto_fix_quota.router, prefix="/api/v1")
     app.include_router(finding_reviews.router, prefix="/api/v1")
-    app.include_router(admin_project_data.router, prefix="/api/v1")
     app.include_router(risk_acknowledgements.router, prefix="/api/v1")
     app.include_router(risk_acknowledgements.public_router, prefix="/api/v1")
     app.include_router(report_templates.router, prefix="/api/v1")

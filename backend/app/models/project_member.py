@@ -9,7 +9,7 @@ class ProjectMember(Document):
     project_id: str
     user_id: str | None = None
     invited_email: str
-    role: Literal["owner", "collaborator"] = "collaborator"
+    role: Literal["owner", "collaborator", "viewer"] = "collaborator"
     invited_by: str
     invited_at: datetime
     accepted_at: datetime | None = None

@@ -4,7 +4,7 @@ export type User = {
   id: string;
   email: string;
   name: string;
-  role: "admin" | "user";
+  role: "admin" | "user" | "auditor";
   is_active: boolean;
   approval_status: "approved" | "pending" | "rejected";
   rejection_reason?: string | null;

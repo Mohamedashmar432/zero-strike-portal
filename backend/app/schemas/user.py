@@ -6,7 +6,7 @@ from app.schemas.auth import BcryptSafePassword
 
 
 class UpdateUserRequest(BaseModel):
-    role: Literal["admin", "user"] | None = None
+    role: Literal["admin", "user", "auditor"] | None = None
     is_active: bool | None = None
 
 

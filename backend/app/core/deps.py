@@ -42,6 +42,15 @@ async def require_admin(user: User = Depends(get_current_user)) -> User:
     return user
 
 
+async def require_auditor_or_admin(user: User = Depends(get_current_user)) -> User:
+    """Portal-wide READ-ONLY access for the `auditor` role (docs/ROLES_AND_ACCESS.md). Use it only on
+    GET routes that are audit evidence: the audit log, the project access report and compliance audit
+    reads. It is not a general admin substitute -- everything else stays `require_admin`."""
+    if user.role not in ("admin", "auditor"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin or auditor privileges required")
+    return user
+
+
 @dataclass
 class ApiKeyContext:
     project_id: str

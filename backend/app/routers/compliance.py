@@ -159,7 +159,7 @@ async def _get_audit_or_404_and_authorize(audit_id: str, user: User) -> Complian
     audit = await ComplianceAudit.get(audit_id)
     if not audit:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Compliance audit not found")
-    await project_service.require_member(audit.project_id, user)
+    await project_service.require_member_or_auditor(audit.project_id, user)
     return audit
 
 
@@ -295,7 +295,7 @@ async def list_compliance_audits(
     user: User = Depends(get_current_user),
 ):
     await project_service.get_project_or_404(project_id)
-    await project_service.require_member(project_id, user)
+    await project_service.require_member_or_auditor(project_id, user)
 
     query = ComplianceAudit.find(ComplianceAudit.project_id == project_id)
     total = await query.count()

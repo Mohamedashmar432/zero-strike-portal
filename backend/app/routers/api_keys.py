@@ -100,7 +100,7 @@ async def list_api_keys(
     user: User = Depends(get_current_user),
 ):
     await project_service.get_project_or_404(project_id)
-    await project_service.require_member(project_id, user)
+    await project_service.require_member(project_id, user, allow_viewer=False)
 
     total = await ApiKey.find(ApiKey.project_id == project_id).count()
     keys = (
@@ -117,7 +117,7 @@ async def get_api_key(key_id: str, user: User = Depends(get_current_user)):
     key = await ApiKey.get(key_id)
     if not key:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
-    await project_service.require_member(key.project_id, user)
+    await project_service.require_member(key.project_id, user, allow_viewer=False)
     return _to_response(key)
 
 

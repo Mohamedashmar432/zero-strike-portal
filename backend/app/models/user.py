@@ -23,7 +23,7 @@ class User(Document):
     email: Indexed(str, unique=True)
     password_hash: str
     name: str
-    role: Literal["admin", "user"] = "user"
+    role: Literal["admin", "user", "auditor"] = "user"
     is_active: bool = True
     # Signup gate, separate from `is_active` on purpose: "disabled" is an admin switching a
     # live account off, "pending"/"rejected" is someone who was never let in. One flag for both

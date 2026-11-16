@@ -146,6 +146,8 @@ def _to_member_response(member: ProjectMember, name: str | None) -> MemberRespon
 
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(payload: ProjectCreateRequest, user: User = Depends(get_current_user)):
+    if user.role == "auditor":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Auditors have read-only access")
     now = datetime.now(timezone.utc)
     project = Project(
         name=payload.name,
@@ -176,14 +178,14 @@ async def list_projects(
     page_size: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
 ):
-    if user.role == "admin":
+    if user.role in ("admin", "auditor"):  # an auditor reads every project's list entry, read-only
         total = await Project.count()
         # Newest first: unsorted, a new project fell onto a page the list UI never requests.
         projects = (
             await Project.find_all().sort(-Project.id).skip((page - 1) * page_size).limit(page_size).to_list()
         )
         quotas = await cloud_scan_quota_service.usage_many(projects)
-        items = [_to_project_response(p, "admin", quota=quotas[str(p.id)]) for p in projects]
+        items = [_to_project_response(p, user.role if user.role == "auditor" else "admin", quota=quotas[str(p.id)]) for p in projects]
         return Page(items=items, total=total, page=page, page_size=page_size)
 
     memberships = await ProjectMember.find(ProjectMember.user_id == str(user.id)).to_list()
@@ -244,10 +246,10 @@ async def update_project(
 async def delete_project(project_id: str, user: User = Depends(get_current_user)):
     project = await project_service.get_project_or_404(project_id)
     await project_service.require_owner_or_admin(project_id, user)
-    await audit_service.record(
-        "Project Deleted", actor_user_id=str(user.id), project_id=project_id, metadata={"name": project.name}
     if project.legal_hold:
         raise HTTPException(status.HTTP_409_CONFLICT, "This project is under legal hold; an admin must lift it first")
+    await audit_service.record(
+        "Project Deleted", actor_user_id=str(user.id), project_id=project_id, metadata={"name": project.name}
     )
     await project_service.delete_project_cascade(project)
 
@@ -277,6 +279,7 @@ async def invite_member(
         project_id=project_id,
         user_id=str(invitee.id) if invitee else None,
         invited_email=payload.email,
+        role=payload.role,
         invited_by=str(user.id),
         invited_at=now,
         accepted_at=now if invitee else None,
@@ -289,7 +292,7 @@ async def invite_member(
         project_id=project_id,
         target_type="user",
         target_id=str(invitee.id) if invitee else None,
-        metadata={"email": payload.email, "matched_existing_user": invitee is not None,
+        metadata={"email": payload.email, "role": payload.role, "matched_existing_user": invitee is not None,
                   "status": "accepted" if invitee else "pending", "member_id": str(member.id)},
     )
     background.add_task(
@@ -312,7 +315,8 @@ async def list_members(project_id: str, user: User = Depends(get_current_user)):
 @router.delete("/{project_id}/members/{member_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_member(project_id: str, member_id: str, user: User = Depends(get_current_user)):
     await project_service.get_project_or_404(project_id)
-    role = await project_service.require_member(project_id, user)
+    # allow_viewer: a viewer may leave a project; removing anyone else is still refused below.
+    role = await project_service.require_member(project_id, user, allow_viewer=True)
 
     member = await ProjectMember.get(member_id)
     if not member or member.project_id != project_id:

@@ -44,7 +44,7 @@ export type Project = {
   legal_hold?: boolean;
   created_at: string;
   updated_at: string;
-  my_role: "owner" | "collaborator" | "admin";
+  my_role: "owner" | "collaborator" | "viewer" | "admin" | "auditor";
   // Only populated on getProject() — see backend ProjectResponse docstring.
   total_findings: number | null;
   findings_by_severity: SeverityCounts | null;

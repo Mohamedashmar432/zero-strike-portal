@@ -66,6 +66,15 @@ function UserRowActions({
     onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to update user"),
   });
 
+  const toggleAuditor = useMutation({
+    mutationFn: () => updateUser(targetUser.id, { role: targetUser.role === "auditor" ? "user" : "auditor" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
+      toast.success(targetUser.role === "auditor" ? "Auditor role removed" : "User set to Auditor");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to update role"),
+  });
+
   if (targetUser.approval_status !== "approved") {
     return (
       <div className="flex items-center gap-1">
@@ -91,6 +100,12 @@ function UserRowActions({
         <ShieldCheck />
         {targetUser.role === "admin" ? `Demote to ${roleLabel("user")}` : `Promote to ${roleLabel("admin")}`}
       </DropdownMenuItem>
+      {targetUser.role !== "admin" && (
+        <DropdownMenuItem disabled={isSelf || toggleAuditor.isPending} onClick={() => toggleAuditor.mutate()}>
+          <ShieldCheck />
+          {targetUser.role === "auditor" ? "Remove Auditor role" : "Make Auditor (read-only)"}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem disabled={isSelf || toggleActive.isPending} onClick={() => toggleActive.mutate()}>
         {targetUser.is_active ? <UserX /> : <UserCheck />}
         {targetUser.is_active ? "Disable" : "Enable"}

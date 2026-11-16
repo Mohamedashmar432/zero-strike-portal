@@ -4,7 +4,7 @@ from beanie import PydanticObjectId
 from beanie.operators import In
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.core.deps import require_admin
+from app.core.deps import require_admin, require_auditor_or_admin
 from app.core.timeutils import as_utc
 from app.models.audit_log import AuditLog
 from app.models.project import Project
@@ -19,7 +19,7 @@ from app.schemas.audit_log import (
 )
 from app.services import audit_service
 
-router = APIRouter(prefix="/audit-logs", tags=["audit-logs"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/audit-logs", tags=["audit-logs"])
 
 
 def _to_response(
@@ -72,7 +72,7 @@ def _window(days: int, since: datetime | None, until: datetime | None) -> tuple[
     return since, until
 
 
-@router.get("", response_model=AuditLogPage)
+@router.get("", response_model=AuditLogPage, dependencies=[Depends(require_auditor_or_admin)])
 async def list_audit_logs(
     days: int = Query(1, ge=1, le=90, description="Window, in days back from now."),
     since: datetime | None = Query(None, description="Range start; overrides `days`."),
@@ -133,9 +133,9 @@ async def list_audit_logs(
     )
 
 
-@router.get("/verify")
+@router.get("/verify", dependencies=[Depends(require_auditor_or_admin)])
 async def verify_audit_chain(limit: int = Query(10_000, ge=1, le=100_000)):
-    """Recompute the audit hash chain. Read-only; admin-only like every route on this router."""
+    """Recompute the audit hash chain. Read-only; admin or auditor."""
     return await audit_service.verify_chain(limit)
 
 
@@ -146,7 +146,7 @@ _LEVELS_AT_OR_ABOVE = {
 }
 
 
-@router.get("/system", response_model=SystemLogPage)
+@router.get("/system", response_model=SystemLogPage, dependencies=[Depends(require_admin)])
 async def list_system_logs(
     since: datetime | None = Query(None),
     until: datetime | None = Query(None),

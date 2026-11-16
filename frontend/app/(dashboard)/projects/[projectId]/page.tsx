@@ -268,10 +268,12 @@ function MembersTab({ projectId, myRole }: { projectId: string; myRole: string |
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<InviteMemberInput>({ resolver: zodResolver(inviteMemberSchema) });
+  } = useForm<InviteMemberInput>({ resolver: zodResolver(inviteMemberSchema),
+    defaultValues: { role: "collaborator" },
+  });
 
   const invite = useMutation({
-    mutationFn: (values: InviteMemberInput) => inviteMember(projectId, values.email),
+    mutationFn: (values: InviteMemberInput) => inviteMember(projectId, values.email, values.role),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects.members(projectId) });
       toast.success("Invite sent");
@@ -290,7 +292,7 @@ function MembersTab({ projectId, myRole }: { projectId: string; myRole: string |
   });
 
   const updateRole = useMutation({
-    mutationFn: ({ memberId, role }: { memberId: string; role: "owner" | "collaborator" }) =>
+    mutationFn: ({ memberId, role }: { memberId: string; role: "owner" | "collaborator" | "viewer" }) =>
       updateMemberRole(projectId, memberId, role),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects.members(projectId) });
@@ -316,6 +318,20 @@ function MembersTab({ projectId, myRole }: { projectId: string; myRole: string |
             <Label htmlFor="invite-email">Invite by email</Label>
             <Input id="invite-email" type="email" {...register("email")} />
             {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="invite-role">Access</Label>
+            <select
+              id="invite-role"
+              {...register("role")}
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            >
+              <option value="collaborator">Member</option>
+              <option value="viewer">Viewer</option>
+            </select>
+            <p className="max-w-56 text-xs text-muted-foreground">
+              Viewers can read scans and findings but cannot change anything.
+            </p>
           </div>
           <Button type="submit" disabled={invite.isPending}>
             {invite.isPending ? "Inviting…" : "Invite"}
@@ -383,6 +399,21 @@ function MembersTab({ projectId, myRole }: { projectId: string; myRole: string |
                           disabled={updateRole.isPending}
                         >
                           {m.role === "owner" ? "Demote" : `Promote to ${roleLabel("owner")}`}
+                        </Button>
+                      )}
+                      {canManage(myRole) && m.role !== "owner" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            updateRole.mutate({
+                              memberId: m.id,
+                              role: m.role === "viewer" ? "collaborator" : "viewer",
+                            })
+                          }
+                          disabled={updateRole.isPending}
+                        >
+                          {m.role === "viewer" ? "Allow changes" : "Make read-only"}
                         </Button>
                       )}
                       {isSelf && m.role !== "owner" && (
@@ -1320,6 +1351,11 @@ export default function ProjectDetailPage() {
                 <Badge variant="secondary" className="font-mono text-[10px] uppercase">
                   {roleLabel(project.my_role)}
                 </Badge>
+                {(project.my_role === "viewer" || project.my_role === "auditor") && (
+                  <Badge variant="outline" className="font-mono text-[10px] uppercase">
+                    Read-only access
+                  </Badge>
+                )}
                 <Badge variant="outline" className={cn("font-mono text-[10px] uppercase", risk.className)}>
                   {risk.label}
                 </Badge>
