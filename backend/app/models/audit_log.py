@@ -16,6 +16,11 @@ class AuditLog(Document):
     metadata: dict = Field(default_factory=dict)
     ip_address: str | None = None
     user_agent: str | None = None
+    # Hash chain (audit_service.record is the only writer). Rows written before the chain existed
+    # keep all three as None and are skipped, then counted, by verify_chain.
+    seq: int | None = None
+    prev_hash: str | None = None
+    hash: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     class Settings:
@@ -24,5 +29,6 @@ class AuditLog(Document):
             "created_at",
             "actor_user_id",
             "action",
+            "seq",  # verify_chain walks in seq order; the counter, not this index, guarantees uniqueness
             IndexModel([("project_id", 1), ("created_at", -1)]),  # "actions for project, newest first"
         ]

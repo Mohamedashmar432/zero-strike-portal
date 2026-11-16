@@ -133,6 +133,12 @@ async def list_audit_logs(
     )
 
 
+@router.get("/verify")
+async def verify_audit_chain(limit: int = Query(10_000, ge=1, le=100_000)):
+    """Recompute the audit hash chain. Read-only; admin-only like every route on this router."""
+    return await audit_service.verify_chain(limit)
+
+
 _LEVELS_AT_OR_ABOVE = {
     "warning": ["warning", "error", "critical"],
     "error": ["error", "critical"],
