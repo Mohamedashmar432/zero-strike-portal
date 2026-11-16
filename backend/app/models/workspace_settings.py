@@ -31,6 +31,13 @@ class WorkspaceSettings(Document):
     # ai_provider_config_service.resolve_failover_configs().
     project_byok_enabled: bool = False
 
+    # Admin allowlist of AI provider identifiers (AIProvider in models/ai_provider_config.py) that
+    # may serve a call. None = unrestricted (the default, and the behaviour before this existed);
+    # an empty list is never stored (rejected at the API) because it would silently mean "AI off".
+    # Enforced at call time by ai_provider_config_service.resolve_*; the rule lives in
+    # workspace_settings_service.is_ai_provider_allowed. Stored configs are never deleted by it.
+    allowed_ai_providers: list[str] | None = None
+
     # Finding review policy (docs/FINDING_REVIEW.md). True (the default): a member's false positive /
     # accepted-risk request stays pending until a portal admin accepts it. False: it is accepted the
     # moment it is made, so it stops blocking CI on the next scan. Exemption policy, so admin-only with

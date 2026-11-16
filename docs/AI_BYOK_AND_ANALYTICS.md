@@ -108,6 +108,31 @@ their crossings look meaningful when they are an artifact of the two scales. Fai
 an icon and the error type, never colour alone. An empty window renders a real empty state and 100%
 success — no calls is not "everything failed", and no number is ever fabricated to fill a chart.
 
+## AI provider allowlist and pinned provider hosts
+
+`WorkspaceSettings.allowed_ai_providers` (`null` = unrestricted, the default) is an admin-chosen list of the
+provider identifiers in `models/ai_provider_config.py` (`anthropic`, `openai`, ...). The portal does not decide
+what any grouping means; the admin picks the set under Settings > AI Provider ("All providers" when nothing is
+selected). An empty list is rejected with 422 because it would silently switch AI off. It is read and written via
+`GET`/`PUT /ai/settings` (write is admin-only, audited as `AI Provider Allowlist Changed`), and the single rule
+lives in `workspace_settings_service.is_ai_provider_allowed`.
+
+It is enforced at call time, not just on save. `resolve_failover_configs` skips configs whose provider is
+disallowed and `resolve_active_config` returns `None` for a disallowed active config, so with nothing left the
+behaviour is exactly "no active provider", and the error says workspace policy is the reason. Creating, switching
+to, or activating a config for a disallowed provider is refused with 409. The rule applies to the portal-wide and
+every project (BYOK) scope; a project cannot loosen it. Stored configs are never deleted: the provider list
+marks them `blocked_by_policy` so the UI can say why they are idle.
+
+Each hosted provider's `base_url` is pinned to its official host (`HOSTED_PROVIDER_HOSTS`; subdomains accepted),
+because the API key travels to that host on every call. This applies to every scope and sits in front of the
+existing SSRF / private-IP guard. Self-hosted providers (`lmstudio`, `custom`) keep arbitrary URLs under the
+existing rules. Consequence: an Azure OpenAI endpoint can no longer be reached through the `openai` provider;
+use `custom` for it.
+
+Not part of this change: the network egress allowlist (firewall / NSG rules limiting which hosts the backend can
+reach) is infrastructure and is configured outside this code.
+
 ## Verification
 
 ```

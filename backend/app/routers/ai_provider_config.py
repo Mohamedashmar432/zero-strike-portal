@@ -12,7 +12,7 @@ from app.schemas.ai_provider_config import (
     AISettingsResponse,
     AISettingsUpdateRequest,
 )
-from app.services import ai_provider_config_service, audit_service, llm_client
+from app.services import ai_provider_config_service, audit_service, llm_client, workspace_settings_service
 
 router = APIRouter(prefix="/ai/providers", tags=["ai-provider-config"])
 # Workspace-level AI policy rather than one provider's config, so it gets its own path. Second
@@ -20,14 +20,18 @@ router = APIRouter(prefix="/ai/providers", tags=["ai-provider-config"])
 settings_router = APIRouter(prefix="/ai", tags=["ai-provider-config"])
 
 
-def _to_response(config: AIProviderConfig) -> AIProviderConfigResponse:
-    return AIProviderConfigResponse.from_config(config)
+def _to_response(config: AIProviderConfig, allowed: list[str] | None = None) -> AIProviderConfigResponse:
+    return AIProviderConfigResponse.from_config(config, allowed)
+
+
+async def _list_responses() -> list[AIProviderConfigResponse]:
+    allowed = await workspace_settings_service.allowed_ai_providers()
+    return [_to_response(c, allowed) for c in await ai_provider_config_service.list_configs()]
 
 
 @router.get("", response_model=list[AIProviderConfigResponse])
 async def list_ai_providers(user: User = Depends(require_admin)):
-    configs = await ai_provider_config_service.list_configs()
-    return [_to_response(c) for c in configs]
+    return await _list_responses()
 
 
 @router.post("", response_model=AIProviderConfigResponse, status_code=status.HTTP_201_CREATED)
@@ -165,6 +169,8 @@ async def test_ai_provider(provider_id: str, user: User = Depends(require_admin)
 
 @router.post("/test", response_model=AIProviderTestResponse)
 async def test_ai_provider_draft(payload: AIProviderTestRequest, user: User = Depends(require_admin)):
+    # The draft key would be sent to this host, so a hosted provider is pinned here too.
+    ai_provider_config_service.validate_base_url(payload.base_url, payload.provider)
     try:
         await llm_client.test_connection(
             provider=payload.provider,
@@ -201,7 +207,10 @@ async def get_ai_settings(user: User = Depends(get_current_user)):
     """Readable by any signed-in user, unlike the rest of this router: it is a workspace policy
     flag, not a credential, and a project owner has to know whether the BYOK card belongs on their
     settings page. Writing it stays admin-only."""
-    return AISettingsResponse(project_byok_enabled=await ai_provider_config_service.byok_enabled())
+    return AISettingsResponse(
+        project_byok_enabled=await ai_provider_config_service.byok_enabled(),
+        allowed_ai_providers=await workspace_settings_service.allowed_ai_providers(),
+    )
 
 
 @settings_router.get("/models", response_model=dict[str, list[str]])
@@ -216,11 +225,26 @@ async def update_ai_settings(payload: AISettingsUpdateRequest, user: User = Depe
     """Flipping this changes which key every AI call in the portal runs on, so it is audited like
     any other provider change. Switching it *on* immediately disables AI for projects that haven't
     added a key yet -- by design (see WorkspaceSettings.project_byok_enabled); the UI says so."""
-    enabled = await ai_provider_config_service.set_byok_enabled(payload.project_byok_enabled)
-    await audit_service.record(
-        "Project BYOK Enabled" if enabled else "Project BYOK Disabled",
-        actor_user_id=str(user.id),
-        target_type="workspace_settings",
-        target_id=None,
-    )
-    return AISettingsResponse(project_byok_enabled=enabled)
+    enabled = await ai_provider_config_service.byok_enabled()
+    if payload.project_byok_enabled is not None:
+        enabled = await ai_provider_config_service.set_byok_enabled(payload.project_byok_enabled)
+        await audit_service.record(
+            "Project BYOK Enabled" if enabled else "Project BYOK Disabled",
+            actor_user_id=str(user.id),
+            target_type="workspace_settings",
+            target_id=None,
+        )
+    allowed = await workspace_settings_service.allowed_ai_providers()
+    if "allowed_ai_providers" in payload.model_fields_set:
+        ws = await workspace_settings_service.update_workspace_settings(
+            updated_by=str(user.id), allowed_ai_providers=payload.allowed_ai_providers
+        )
+        allowed = ws.allowed_ai_providers
+        await audit_service.record(
+            "AI Provider Allowlist Changed",
+            actor_user_id=str(user.id),
+            target_type="workspace_settings",
+            target_id=None,
+            metadata={"allowed_ai_providers": allowed if allowed is not None else "all"},
+        )
+    return AISettingsResponse(project_byok_enabled=enabled, allowed_ai_providers=allowed)

@@ -51,7 +51,11 @@ import {
 import { ApiError } from "@/lib/api/client";
 import { queryKeys } from "@/lib/api/query-keys";
 import { formatRelativeTime } from "@/lib/utils";
-import { aiProviderFormSchema, type AiProviderFormValues } from "@/lib/validation/ai-provider.schema";
+import {
+  AI_PROVIDERS,
+  aiProviderFormSchema,
+  type AiProviderFormValues,
+} from "@/lib/validation/ai-provider.schema";
 
 const PROVIDERS: { value: AiProvider; label: string }[] = [
   { value: "anthropic", label: "Anthropic" },
@@ -394,6 +398,7 @@ function AiProvidersPanel() {
                 <TableCell>
                   <div className="space-y-1">
                     <Badge variant="secondary">{PROVIDER_LABELS[p.provider]}</Badge>
+                    {p.blocked_by_policy && <Badge variant="destructive">Blocked by workspace policy</Badge>}
                     <p className="font-mono text-xs text-muted-foreground">{p.model_name ?? "—"}</p>
                     <KeyStorageBadge storage={p.key_storage} secretName={p.key_vault_secret_name} />
                   </div>
@@ -401,6 +406,8 @@ function AiProvidersPanel() {
                 <TableCell>
                   {p.is_active ? (
                     <Badge className="bg-status-success text-background">Active</Badge>
+                  ) : p.blocked_by_policy ? (
+                    <span className="text-xs text-muted-foreground">Cannot activate</span>
                   ) : (
                     <Button
                       size="sm"
@@ -548,6 +555,69 @@ function ProjectByokPanel() {
   );
 }
 
+/**
+ * Admin allowlist of AI providers. Nothing selected = unrestricted ("All providers"). Enforced by
+ * the backend at call time, so a stored config for a provider removed here stays but stops serving.
+ */
+function AllowedProvidersPanel() {
+  const queryClient = useQueryClient();
+  const { data, isLoading } = useQuery({ queryKey: queryKeys.ai.settings(), queryFn: getAiSettings });
+  const saved = data?.allowed_ai_providers ?? [];
+  const [draft, setDraft] = useState<AiProvider[] | null>(null);
+  const selected = draft ?? saved;
+  const dirty = draft !== null && [...draft].sort().join() !== [...saved].sort().join();
+
+  const save = useMutation({
+    mutationFn: (next: AiProvider[]) =>
+      updateAiSettings({ allowed_ai_providers: next.length ? next : null }),
+    onSuccess: () => {
+      setDraft(null);
+      queryClient.invalidateQueries({ queryKey: queryKeys.ai.settings() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ai.providers.all() });
+      toast.success("Allowed AI providers updated");
+    },
+    onError: (err) =>
+      toast.error(err instanceof ApiError ? err.message : "Failed to update allowed providers"),
+  });
+
+  const toggle = (value: AiProvider) =>
+    setDraft(selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value]);
+
+  return (
+    <div className="rounded-lg border p-4">
+      <div className="space-y-1">
+        <p className="text-sm font-medium">Allowed AI providers</p>
+        <p className="text-sm text-muted-foreground">
+          {selected.length === 0
+            ? "All providers"
+            : `Only ${selected.map((v) => PROVIDER_LABELS[v] ?? v).join(", ")} may serve AI calls.`}{" "}
+          Select none to allow every provider. Existing configurations for other providers are kept but
+          stop being used.
+        </p>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {AI_PROVIDERS.map((value) => (
+          <Button
+            key={value}
+            size="sm"
+            variant={selected.includes(value) ? "default" : "outline"}
+            aria-pressed={selected.includes(value)}
+            disabled={isLoading || save.isPending}
+            onClick={() => toggle(value)}
+          >
+            {PROVIDER_LABELS[value] ?? value}
+          </Button>
+        ))}
+      </div>
+      <div className="mt-3">
+        <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate(selected)}>
+          {save.isPending ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** Where the cost figures come from, so an admin can tell a live price list from a stale bundled
  *  one -- the bundled copy is what silently priced newer models at $0 before. */
 function PricingStatus() {
@@ -593,6 +663,7 @@ export default function AiProviderSettingsPage() {
       <RequireRole role="admin">
         <div className="space-y-6">
           <ProjectByokPanel />
+          <AllowedProvidersPanel />
           <AiProvidersPanel />
         </div>
       </RequireRole>

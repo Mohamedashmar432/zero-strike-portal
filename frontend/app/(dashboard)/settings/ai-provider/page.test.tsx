@@ -135,7 +135,7 @@ describe("AiProviderSettingsPage", () => {
     renderWithClient(<AiProviderSettingsPage />);
 
     expect(await screen.findByText("Prod Anthropic")).toBeDefined();
-    expect(screen.getByText("Anthropic")).toBeDefined();
+    expect(screen.getAllByText("Anthropic").length).toBeGreaterThan(0);
     expect(screen.getByText("claude-sonnet-5")).toBeDefined();
     expect(screen.getByText("Active")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Set Active" })).toBeNull();

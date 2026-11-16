@@ -22,7 +22,7 @@ from app.core.config import settings
 from app.core.repo_url import resolve_vetted_ips
 from app.core.retry import retry_transient
 from app.models.ai_provider_config import NO_KEY_REQUIRED_PROVIDERS, AIProvider
-from app.services import ai_budget_service, ai_provider_config_service, pricing_service
+from app.services import ai_budget_service, ai_provider_config_service, pricing_service, workspace_settings_service
 from app.services.secret_store import SecretStoreError
 
 logger = structlog.get_logger(__name__)
@@ -346,6 +346,12 @@ async def _not_configured_error(project_id: str | None) -> "LLMNotConfiguredErro
     if project_id and await ai_provider_config_service.byok_enabled():
         return LLMNotConfiguredError(
             "This project has no AI provider configured. Add one under Project → Settings → AI Provider."
+        )
+    allowed = await workspace_settings_service.allowed_ai_providers()
+    if allowed is not None:
+        return LLMNotConfiguredError(
+            "No AI provider is configured and active that workspace policy allows "
+            f"(allowed: {', '.join(allowed)})"
         )
     return LLMNotConfiguredError("No AI provider is configured and active")
 

@@ -34,6 +34,8 @@ export type AiProviderConfig = {
   input_cost_per_million: number | null;
   output_cost_per_million: number | null;
   is_active: boolean;
+  // The workspace's provider allowlist excludes this provider: kept, but never used or activatable.
+  blocked_by_policy?: boolean;
   // The raw/encrypted API key is never returned -- this is the only signal any UI gets
   // about whether one is already configured server-side.
   has_api_key: boolean;
@@ -149,7 +151,11 @@ export type ProjectAiUsage = {
 };
 
 /** Workspace-wide AI policy. Only the "Project BYOK" switch for now. */
-export type AiSettings = { project_byok_enabled: boolean };
+export type AiSettings = {
+  project_byok_enabled: boolean;
+  // null = every provider allowed ("All providers"). An empty list is rejected by the API.
+  allowed_ai_providers: AiProvider[] | null;
+};
 
 /**
  * One row per LLM call. Metadata only, deliberately — prompts carry customer source and
@@ -291,7 +297,7 @@ export function getAiSettings() {
   return apiFetch<AiSettings>("/ai/settings");
 }
 
-export function updateAiSettings(input: AiSettings) {
+export function updateAiSettings(input: Partial<AiSettings>) {
   return apiFetch<AiSettings>("/ai/settings", { method: "PUT", body: JSON.stringify(input) });
 }
 

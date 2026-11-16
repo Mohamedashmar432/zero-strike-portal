@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.timeutils import as_utc
 from app.models.ai_provider_config import AIProvider
@@ -45,6 +45,9 @@ class AIProviderConfigResponse(BaseModel):
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
     is_active: bool
+    # True when the workspace's AI provider allowlist excludes this config's provider: it is kept,
+    # but never used for a call and cannot be activated.
+    blocked_by_policy: bool = False
     has_api_key: bool  # never the encrypted or raw key itself
     # Where the key lives. Read-only; the secret NAME is safe to show, the value never is.
     key_storage: Literal["key_vault", "encrypted_database", "none"]
@@ -60,7 +63,7 @@ class AIProviderConfigResponse(BaseModel):
     updated_by: str | None
 
     @classmethod
-    def from_config(cls, config) -> "AIProviderConfigResponse":
+    def from_config(cls, config, allowed_providers: list[str] | None = None) -> "AIProviderConfigResponse":
         """The one place an AIProviderConfig becomes a response. Both the admin router and the
         per-project BYOK routes go through it, so the has_api_key-instead-of-the-key rule and the
         UTC normalization can't drift apart between them."""
@@ -81,6 +84,7 @@ class AIProviderConfigResponse(BaseModel):
             input_cost_per_million=config.input_cost_per_million,
             output_cost_per_million=config.output_cost_per_million,
             is_active=config.is_active,
+            blocked_by_policy=allowed_providers is not None and config.provider not in allowed_providers,
             has_api_key=ai_provider_config_service.has_api_key(config),
             key_storage=key_storage,
             key_vault_secret_name=config.api_key_secret_name or None,
@@ -111,10 +115,23 @@ class AIProviderTestResponse(BaseModel):
 
 class AISettingsResponse(BaseModel):
     project_byok_enabled: bool
+    # None = every provider allowed ("All providers" in the UI).
+    allowed_ai_providers: list[AIProvider] | None = None
 
 
 class AISettingsUpdateRequest(BaseModel):
-    project_byok_enabled: bool
+    """Partial: only the fields sent are changed (model_fields_set). allowed_ai_providers null
+    clears the restriction; an empty list is rejected -- it would silently turn AI off."""
+
+    project_byok_enabled: bool | None = None
+    allowed_ai_providers: list[AIProvider] | None = None
+
+    @field_validator("allowed_ai_providers")
+    @classmethod
+    def _not_empty(cls, v):
+        if v is not None and not v:
+            raise ValueError("pick at least one provider, or clear the selection to allow all providers")
+        return list(dict.fromkeys(v)) if v else v
 
 
 # --- AI budgets and pricing (docs/AI_PRICING_AND_BUDGETS.md) -------------------------------------

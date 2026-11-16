@@ -60,6 +60,7 @@ from app.services import (
     project_stats_service,
     repo_sync_service,
     scan_queue_service,
+    workspace_settings_service,
 )
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -730,7 +731,8 @@ async def list_project_ai_providers(project_id: str, user: User = Depends(get_cu
     await project_service.get_project_or_404(project_id)
     await project_service.require_member(project_id, user)
     configs = await ai_provider_config_service.list_configs(project_id)
-    return [AIProviderConfigResponse.from_config(c) for c in configs]
+    allowed = await workspace_settings_service.allowed_ai_providers()
+    return [AIProviderConfigResponse.from_config(c, allowed) for c in configs]
 
 
 @router.post(
@@ -832,7 +834,8 @@ async def activate_project_ai_provider(
         metadata={"project_id": project_id, "provider": config.provider},
     )
     configs = await ai_provider_config_service.list_configs(project_id)
-    return [AIProviderConfigResponse.from_config(c) for c in configs]
+    allowed = await workspace_settings_service.allowed_ai_providers()
+    return [AIProviderConfigResponse.from_config(c, allowed) for c in configs]
 
 
 @router.post("/{project_id}/ai-provider/{config_id}/test", response_model=AIProviderTestResponse)

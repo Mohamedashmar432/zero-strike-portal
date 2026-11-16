@@ -17,13 +17,34 @@ from app.core import security
 from app.core.repo_url import check_repo_url_syntax, resolve_vetted_ips
 from app.models.ai_provider_config import NO_KEY_REQUIRED_PROVIDERS, AIProvider, AIProviderConfig
 from app.models.ai_usage_event import AIUsageEvent
-from app.services import ai_budget_service, report_template_service, secret_store
+from app.services import ai_budget_service, report_template_service, secret_store, workspace_settings_service
 from app.services.secret_store import SecretStoreError
 
 logger = get_logger(__name__)
 
 # Everything below is scoped: project_id=None is the portal-wide, admin-managed scope, and any
 # other value is one project's own. The two never mix -- see resolve_failover_configs.
+
+
+# Hosted (paid, first-party) providers only ever talk to their own API host. A base_url off that
+# host would carry the provider API key to an arbitrary server, so it is rejected for every scope.
+# Subdomains of a listed host are accepted. Self-hosted providers (NO_KEY_REQUIRED_PROVIDERS) are
+# not pinned -- they are meant to point at the admin's own server. Docs: AI_BYOK_AND_ANALYTICS.md.
+HOSTED_PROVIDER_HOSTS: dict[str, tuple[str, ...]] = {
+    "anthropic": ("api.anthropic.com",),
+    "openai": ("api.openai.com",),
+    "kimi": ("api.moonshot.ai", "api.moonshot.cn"),
+    "nvidia_nim": ("integrate.api.nvidia.com",),
+    "openrouter": ("openrouter.ai",),
+    "commandcode": ("api.commandcode.ai",),
+    "groq": ("api.groq.com",),
+    "gemini": ("generativelanguage.googleapis.com",),
+    "deepseek": ("api.deepseek.com",),
+}
+
+
+def validate_base_url(base_url: str | None, provider: AIProvider, project_id: str | None = None) -> None:
+    _validate_base_url(base_url, provider, project_id)
 
 
 def _validate_base_url(base_url: str | None, provider: AIProvider, project_id: str | None = None) -> None:
@@ -37,6 +58,11 @@ def _validate_base_url(base_url: str | None, provider: AIProvider, project_id: s
         return
     try:
         parsed = check_repo_url_syntax(base_url)
+        official = HOSTED_PROVIDER_HOSTS.get(provider)
+        if official is not None:
+            host = (parsed.hostname or "").lower()
+            if not any(host == h or host.endswith("." + h) for h in official):
+                raise ValueError(f"{provider} base_url must be on its official host ({', '.join(official)})")
         resolve_vetted_ips(parsed.hostname)
         # A keyed provider's API key travels to this host with every call; never over cleartext http.
         # Self-hosted providers (lmstudio, custom) send no real key, so plain http stays allowed there.
@@ -56,6 +82,17 @@ async def set_byok_enabled(enabled: bool) -> bool:
     ws.project_byok_enabled = enabled
     await ws.save()
     return ws.project_byok_enabled
+
+
+async def require_provider_allowed(provider: str) -> None:
+    """Refuse creating or activating a config for a provider the workspace policy disallows."""
+    if not await workspace_settings_service.is_ai_provider_allowed(provider):
+        allowed = await workspace_settings_service.allowed_ai_providers() or []
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"The AI provider '{provider}' is blocked by workspace policy. "
+            f"Allowed providers: {', '.join(allowed)}.",
+        )
 
 
 async def list_configs(project_id: str | None = None) -> list[AIProviderConfig]:
@@ -98,7 +135,11 @@ async def list_failover_configs(project_id: str | None = None) -> list[AIProvide
     the active provider is always preferred rather than load-balanced away from.
     """
     configs = await list_configs(project_id)
-    ready = [c for c in configs if await is_ready(c)]
+    ready = [
+        c
+        for c in configs
+        if await is_ready(c) and await workspace_settings_service.is_ai_provider_allowed(c.provider)
+    ]
     active = [c for c in ready if c.is_active]
     return active + [c for c in ready if not c.is_active]
 
@@ -124,8 +165,13 @@ async def resolve_active_config(project_id: str | None) -> AIProviderConfig | No
     """The single config that would serve a call for `project_id`, under the same policy as
     resolve_failover_configs. Used for display and for the tool-capability gate."""
     if await byok_enabled():
-        return await get_active_config(project_id) if project_id else None
-    return await get_active_config(None)
+        config = await get_active_config(project_id) if project_id else None
+    else:
+        config = await get_active_config(None)
+    # A stored-but-disallowed provider is treated exactly like "no active provider".
+    if config is not None and not await workspace_settings_service.is_ai_provider_allowed(config.provider):
+        return None
+    return config
 
 
 async def ai_ready(project_id: str | None = None) -> bool:
@@ -226,6 +272,7 @@ async def create_config(
     """Auto-activates iff this scope was empty before the insert -- the first provider a project
     (or the portal) ever adds becomes active automatically; every subsequent one starts inactive."""
     _validate_base_url(base_url, provider, project_id)
+    await require_provider_allowed(provider)
     was_empty = await AIProviderConfig.find(AIProviderConfig.project_id == project_id).count() == 0
     now = datetime.now(timezone.utc)
     config = AIProviderConfig(
@@ -276,6 +323,8 @@ async def update_config(
     """
     _validate_base_url(base_url, provider, project_id)
     config = await get_config_or_404(config_id, project_id)
+    if provider != config.provider:
+        await require_provider_allowed(provider)
     config.name = name
     config.provider = provider
     config.model_name = model_name
@@ -324,13 +373,18 @@ async def set_active(config_id: str | None, project_id: str | None = None) -> AI
     Two sequential writes, not a transaction -- this is a rare single-actor action with
     no meaningful concurrency risk.
     """
+    target = None
+    if config_id is not None:
+        # Refuse before deactivating anything, so a refused activation leaves the current one live.
+        target = await get_config_or_404(config_id, project_id)
+        await require_provider_allowed(target.provider)
     await AIProviderConfig.find(
         AIProviderConfig.is_active == True,  # noqa: E712
         AIProviderConfig.project_id == project_id,
     ).update(Set({AIProviderConfig.is_active: False}))
-    if config_id is None:
+    if target is None:
         return None
-    config = await get_config_or_404(config_id, project_id)
+    config = target
     config.is_active = True
     await config.save()
     return config

@@ -44,6 +44,18 @@ async def update_workspace_settings(*, updated_by: str | None = None, **changed)
     return settings
 
 
+async def allowed_ai_providers() -> list[str] | None:
+    """The admin's provider allowlist; None means every provider is allowed."""
+    return (await get_workspace_settings()).allowed_ai_providers
+
+
+async def is_ai_provider_allowed(provider: str) -> bool:
+    """The single owner of the AI provider allowlist rule. Applies to the portal-wide and every
+    project (BYOK) scope alike -- a project cannot loosen it."""
+    allowed = await allowed_ai_providers()
+    return allowed is None or provider in allowed
+
+
 # --- resolvers ---------------------------------------------------------------
 
 
