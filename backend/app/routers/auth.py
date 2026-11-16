@@ -3,11 +3,12 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 
-from app.core import rate_limit
+from app.core import rate_limit, security
 from app.core.config import settings
 from app.core.deps import get_current_user
 from app.core.rate_limit import client_ip
 from app.models.user import User
+from app.schemas.mfa import MfaRequiredResponse
 from app.schemas.auth import (
     ForgotPasswordRequest,
     LoginRequest,
@@ -20,7 +21,7 @@ from app.schemas.auth import (
     UserResponse,
 )
 from app.schemas.common import MessageResponse
-from app.services import audit_service, auth_service
+from app.services import audit_service, auth_service, mfa_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -29,6 +30,7 @@ def _to_user_response(user: User) -> UserResponse:
     return UserResponse(
         id=str(user.id), email=user.email, name=user.name, role=user.role,
         is_active=user.is_active,
+        mfa_enabled=user.mfa_enabled,
         approval_status=user.approval_status,
         rejection_reason=user.rejection_reason,
     )
@@ -66,7 +68,7 @@ async def register(payload: RegisterRequest, request: Request, background: Backg
     return RegisterResponse(**_to_user_response(user).model_dump())
 
 
-@router.post("/login", response_model=TokenPairResponse)
+@router.post("/login", response_model=TokenPairResponse | MfaRequiredResponse)
 async def login(payload: LoginRequest, request: Request):
     rate_limit.enforce(
         f"login:{client_ip(request)}:{payload.email.strip().lower()}",
@@ -90,6 +92,11 @@ async def login(payload: LoginRequest, request: Request):
         if not account_ok:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts, try again later")
         raise
+    if user.mfa_enabled:
+        # Password is right but no session exists yet: hand back a 5-minute step-up token only.
+        return MfaRequiredResponse(
+            mfa_token=security.create_mfa_token(str(user.id), remember_me=payload.remember_me)
+        )
     access_token, refresh_token, expires_in = await auth_service.issue_token_pair(
         user,
         remember_me=payload.remember_me,
@@ -101,7 +108,12 @@ async def login(payload: LoginRequest, request: Request):
     await audit_service.record(
         "login", actor_user_id=str(user.id), ip_address=client_ip(request), metadata={"email": user.email}
     )
-    return TokenPairResponse(access_token=access_token, refresh_token=refresh_token, expires_in=expires_in)
+    return TokenPairResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=expires_in,
+        mfa_enrollment_required=await mfa_service.enrollment_required(user),
+    )
 
 
 @router.post("/refresh", response_model=TokenPairResponse)
@@ -124,7 +136,9 @@ async def logout(payload: LogoutRequest):
 
 @router.get("/me", response_model=UserResponse)
 async def me(user: User = Depends(get_current_user)):
-    return _to_user_response(user)
+    resp = _to_user_response(user)
+    resp.mfa_enrollment_required = await mfa_service.enrollment_required(user)
+    return resp
 
 
 @router.post("/forgot-password", response_model=MessageResponse)

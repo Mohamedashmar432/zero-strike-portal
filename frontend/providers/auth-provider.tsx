@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import * as authApi from "@/lib/api/auth";
 import { tryRefresh } from "@/lib/api/client";
+import * as mfaApi from "@/lib/api/mfa";
 import { SESSION_USER_KEY, clearTokens, getTokens, setTokens } from "@/lib/api/token-store";
 import { updateMyProfile } from "@/lib/api/users";
 
@@ -10,7 +11,10 @@ type AuthContextValue = {
   user: authApi.User | null;
   isAuthenticating: boolean;
   isRestoringSession: boolean;
-  login: (email: string, password: string, remember?: boolean) => Promise<void>;
+  /** Resolves to `{ mfaToken }` when a second factor is still needed (no session yet), else null. */
+  login: (email: string, password: string, remember?: boolean) => Promise<{ mfaToken: string } | null>;
+  completeMfa: (mfaToken: string, factor: { code?: string; recoveryCode?: string }, remember?: boolean) => Promise<void>;
+  refreshUser: () => Promise<void>;
   /** Resolves to the new account; a `pending` one is NOT signed in. */
   register: (email: string, password: string, name: string, inviteToken?: string | null) => Promise<authApi.User>;
   logout: () => Promise<void>;
@@ -55,20 +59,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, [user?.id]);
 
+  async function startSession(tokens: authApi.TokenPair, remember: boolean) {
+    // Signing in replaces whatever session this browser held; revoke it rather than orphan it.
+    const { refreshToken: previous } = getTokens();
+    if (previous) await authApi.logout(previous).catch(() => undefined);
+    setTokens({ accessToken: tokens.access_token, refreshToken: tokens.refresh_token, remember });
+    const me = await authApi.getMe();
+    localStorage.setItem(SESSION_USER_KEY, me.id);
+    setUser(me);
+  }
+
   async function login(email: string, password: string, remember = false) {
     setIsAuthenticating(true);
     try {
-      const tokens = await authApi.login(email, password, remember);
-      // Signing in replaces whatever session this browser held; revoke it rather than orphan it.
-      const { refreshToken: previous } = getTokens();
-      if (previous) await authApi.logout(previous).catch(() => undefined);
-      setTokens({ accessToken: tokens.access_token, refreshToken: tokens.refresh_token, remember });
-      const me = await authApi.getMe();
-      localStorage.setItem(SESSION_USER_KEY, me.id);
-      setUser(me);
+      const result = await authApi.login(email, password, remember);
+      if (authApi.isMfaChallenge(result)) return { mfaToken: result.mfa_token };
+      await startSession(result, remember);
+      return null;
     } finally {
       setIsAuthenticating(false);
     }
+  }
+
+  async function completeMfa(
+    mfaToken: string,
+    factor: { code?: string; recoveryCode?: string },
+    remember = false,
+  ) {
+    setIsAuthenticating(true);
+    try {
+      await startSession(await mfaApi.verifyMfa(mfaToken, factor), remember);
+    } finally {
+      setIsAuthenticating(false);
+    }
+  }
+
+  async function refreshUser() {
+    setUser(await authApi.getMe());
   }
 
   async function register(email: string, password: string, name: string, inviteToken?: string | null) {
@@ -98,7 +125,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, isAuthenticating, isRestoringSession, login, register, logout, updateProfile }}
+      value={{
+        user,
+        isAuthenticating,
+        isRestoringSession,
+        login,
+        completeMfa,
+        refreshUser,
+        register,
+        logout,
+        updateProfile,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -248,6 +248,10 @@ class Settings(BaseSettings):
     # multiply the guess budget against one account.
     rate_limit_login_account_max_attempts: int = 20
     rate_limit_login_account_window_seconds: int = 900
+    # MFA code checks: failures per user, and any attempt per IP, inside the window.
+    rate_limit_mfa_user_max_failures: int = 5
+    rate_limit_mfa_ip_max_attempts: int = 20
+    rate_limit_mfa_window_seconds: int = 300
     rate_limit_register_max_attempts: int = 5
     rate_limit_register_window_seconds: int = 60
     rate_limit_forgot_password_max_attempts: int = 5

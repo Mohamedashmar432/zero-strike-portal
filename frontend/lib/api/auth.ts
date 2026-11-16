@@ -8,6 +8,9 @@ export type User = {
   is_active: boolean;
   approval_status: "approved" | "pending" | "rejected";
   rejection_reason?: string | null;
+  mfa_enabled?: boolean;
+  /** Admin without MFA while the workspace requires it. Informational: sign-in is never blocked. */
+  mfa_enrollment_required?: boolean;
 };
 
 export type TokenPair = {
@@ -15,10 +18,18 @@ export type TokenPair = {
   refresh_token: string;
   token_type: string;
   expires_in: number;
+  mfa_enrollment_required?: boolean;
 };
 
+/** The password was right but a second factor is needed; no session exists yet. */
+export type MfaChallenge = { mfa_required: true; mfa_token: string };
+
+export function isMfaChallenge(r: TokenPair | MfaChallenge): r is MfaChallenge {
+  return (r as MfaChallenge).mfa_required === true;
+}
+
 export function login(email: string, password: string, rememberMe = false) {
-  return apiFetch<TokenPair>("/auth/login", {
+  return apiFetch<TokenPair | MfaChallenge>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password, remember_me: rememberMe }),
   });

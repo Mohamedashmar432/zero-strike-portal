@@ -42,6 +42,7 @@ from app.routers import (
     api_keys,
     audit_logs,
     auth,
+    mfa,
     compliance,
     connections,
     dashboard,
@@ -200,6 +201,8 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestIDMiddleware)
 
     app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(mfa.router, prefix="/api/v1")
+    app.include_router(mfa.admin_router, prefix="/api/v1")
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(audit_logs.router, prefix="/api/v1")
     app.include_router(projects.router, prefix="/api/v1")

@@ -28,6 +28,7 @@ _PRIVILEGE_MARKERS = (
     "mcp app",
     "credential",
     "invited",
+    "mfa",
 )
 
 

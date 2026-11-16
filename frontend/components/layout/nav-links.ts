@@ -7,6 +7,7 @@ import {
   FolderSearch,
   Gauge,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   Cog,
   Plug,
@@ -37,6 +38,7 @@ export const adminLinks = [
 
 export const settingsLinks = [
   { href: "/settings/profile", label: "Profile", icon: User },
+  { href: "/settings/security", label: "Security", icon: KeyRound },
   { href: "/settings/integrations", label: "Integrations", icon: Plug },
   { href: "/settings/general", label: "General", icon: Settings },
   { href: "/settings/ai-provider", label: "AI Provider", icon: Sparkles },

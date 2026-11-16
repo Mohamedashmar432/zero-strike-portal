@@ -41,6 +41,15 @@ class User(Document):
     notify_email: list[str] | None = None
     password_reset_token_hash: str | None = None
     password_reset_expires_at: datetime | None = None
+    # TOTP MFA (docs/MFA.md). `mfa_secret_enc` is Fernet-encrypted (security.encrypt_secret) and is set
+    # while enrolment is still PENDING too, so `mfa_enabled` -- not the secret's presence -- is what
+    # means "this account is protected". Recovery codes are stored as sha256 hashes, single use.
+    mfa_enabled: bool = False
+    mfa_secret_enc: str | None = None
+    mfa_recovery_hashes: list[str] = []
+    mfa_enrolled_at: datetime | None = None
+    # Highest TOTP time-step already accepted, so the same code cannot be replayed inside its window.
+    mfa_last_used_step: int | None = None
     created_at: datetime
     updated_at: datetime
     last_login_at: datetime | None = None

@@ -33,6 +33,8 @@ class TokenPairResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+    # Admin without MFA while the workspace requires it; informational, the tokens are real.
+    mfa_enrollment_required: bool = False
 
 
 class UserResponse(BaseModel):
@@ -43,6 +45,8 @@ class UserResponse(BaseModel):
     is_active: bool = True
     approval_status: str = "approved"
     rejection_reason: str | None = None
+    mfa_enabled: bool = False
+    mfa_enrollment_required: bool = False
 
 
 REGISTER_MESSAGE = (

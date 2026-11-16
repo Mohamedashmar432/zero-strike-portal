@@ -1,6 +1,7 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -10,6 +11,7 @@ import { useAuth } from "@/providers/auth-provider";
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, isAuthenticating, isRestoringSession } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   // Pinned = sticky/always-expanded rail; unpinned = narrow rail that expands on hover.
   const [pinned, setPinned] = useState(false);
 
@@ -21,6 +23,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const gate = new URLSearchParams(window.location.search).get("src") === "alert" ? "register" : "login";
     router.replace(`/${gate}?next=${encodeURIComponent(here)}`);
   }, [user, isAuthenticating, isRestoringSession, router]);
+
+  // A workspace that asks admins for MFA flags those without it: send them to enrol. Sign-in itself is
+  // never blocked, so the Security page stays reachable and nothing else is locked.
+  const mustEnrol = Boolean(user?.mfa_enrollment_required);
+  const onSecurityPage = pathname?.startsWith("/settings/security") ?? false;
+  useEffect(() => {
+    if (mustEnrol && !onSecurityPage) router.replace("/settings/security");
+  }, [mustEnrol, onSecurityPage, router]);
 
   if (!user) return null;
 
@@ -45,7 +55,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             read as pushed against the right side rather than composed, and
             tables grew to absurd line lengths. mx-auto keeps the remaining
             gutter even on both sides. */}
-        <div className="mx-auto w-full max-w-[1680px]">{children}</div>
+        <div className="mx-auto w-full max-w-[1680px]">
+          {mustEnrol && (
+            <p
+              role="status"
+              className="mb-4 rounded-sm border-l-2 border-severity-medium bg-severity-medium-tint px-2.5 py-2 font-mono text-[11px] leading-relaxed text-severity-medium"
+            >
+              This workspace asks admins to turn on multi-factor authentication.{" "}
+              <Link href="/settings/security" className="underline underline-offset-4">
+                Set it up on the Security page.
+              </Link>
+            </p>
+          )}
+          {children}
+        </div>
       </main>
     </div>
   );

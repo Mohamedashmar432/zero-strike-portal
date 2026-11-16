@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { ApiError, NetworkError } from "@/lib/api/client";
 import { safeNextPath } from "@/lib/safe-redirect";
 import { loginSchema, type LoginInput } from "@/lib/validation/auth.schema";
+import { recoveryCodeSchema, totpCodeSchema } from "@/lib/validation/mfa.schema";
 import { useAuth } from "@/providers/auth-provider";
 
 function LoginForm() {
@@ -21,7 +22,7 @@ function LoginForm() {
   const next = safeNextPath(params.get("next"));
   // Set by apiFetch when a request came back 401 after the refresh failed (lib/api/client.ts).
   const expired = params.get("expired") === "1";
-  const { login, isAuthenticating, user, isRestoringSession } = useAuth();
+  const { login, completeMfa, isAuthenticating, user, isRestoringSession } = useAuth();
   const router = useRouter();
   // One session per browser: a tab that opens /login while signed in goes back to the app rather
   // than offering a second, parallel sign-in. Signing in as someone else means signing out first.
@@ -32,6 +33,10 @@ function LoginForm() {
   // that stays on screen next to the form until you act on it.
   const [formError, setFormError] = useState<string | null>(null);
   const [awaitingApproval, setAwaitingApproval] = useState(false);
+  // Set once the password was accepted but a second factor is still needed (no session exists yet).
+  const [mfa, setMfa] = useState<{ token: string; remember: boolean } | null>(null);
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [factor, setFactor] = useState("");
   const {
     register,
     handleSubmit,
@@ -42,7 +47,11 @@ function LoginForm() {
     setFormError(null);
     setAwaitingApproval(false);
     try {
-      await login(values.email, values.password, values.rememberMe ?? false);
+      const challenge = await login(values.email, values.password, values.rememberMe ?? false);
+      if (challenge) {
+        setMfa({ token: challenge.mfaToken, remember: values.rememberMe ?? false });
+        return;
+      }
       // `next` brings a user back to what sent them here (the OAuth consent page); only a plain
       // same-origin path is honoured, anything else falls back to the dashboard.
       router.push(next ?? "/dashboard");
@@ -62,6 +71,101 @@ function LoginForm() {
       setAwaitingApproval(err instanceof ApiError && err.status === 403);
       if (!(err instanceof ApiError && err.status === 403)) toast.error(message);
     }
+  }
+
+  async function onSubmitFactor(e: React.FormEvent) {
+    e.preventDefault();
+    if (!mfa) return;
+    setFormError(null);
+    const parsed = useRecovery
+      ? recoveryCodeSchema.safeParse({ recovery_code: factor })
+      : totpCodeSchema.safeParse(factor);
+    if (!parsed.success) {
+      setFormError(parsed.error.issues[0].message);
+      return;
+    }
+    try {
+      await completeMfa(
+        mfa.token,
+        useRecovery ? { recoveryCode: factor.trim() } : { code: totpCodeSchema.parse(factor) },
+        mfa.remember,
+      );
+      router.push(next ?? "/dashboard");
+    } catch (err) {
+      const expired = err instanceof ApiError && err.status === 401 && /expired/i.test(err.message);
+      if (expired) setMfa(null);
+      setFormError(
+        err instanceof ApiError
+          ? expired
+            ? "That sign-in expired. Enter your password again."
+            : err.message
+          : "Verification failed for an unexpected reason.",
+      );
+    }
+  }
+
+  if (mfa) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Verify it is you</CardTitle>
+          <CardDescription className="text-[13px]">
+            {useRecovery
+              ? "Enter one of your recovery codes. Each works once."
+              : "Enter the 6-digit code from your authenticator app."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={onSubmitFactor} className="space-y-4">
+            {formError && (
+              <p role="alert" className="font-mono text-[11px] text-severity-critical">
+                {formError}
+              </p>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="mfa-factor" className="legend text-muted-foreground">
+                {useRecovery ? "Recovery code" : "Code"}
+              </Label>
+              <Input
+                id="mfa-factor"
+                autoFocus
+                autoComplete="one-time-code"
+                inputMode={useRecovery ? "text" : "numeric"}
+                value={factor}
+                onChange={(e) => setFactor(e.target.value)}
+              />
+            </div>
+            <Button type="submit" size="lg" className="w-full" disabled={isAuthenticating}>
+              {isAuthenticating ? "Verifying…" : "Verify"}
+            </Button>
+            <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
+              <button
+                type="button"
+                className="underline underline-offset-4 hover:text-signal"
+                onClick={() => {
+                  setUseRecovery((v) => !v);
+                  setFactor("");
+                  setFormError(null);
+                }}
+              >
+                {useRecovery ? "Use authenticator code" : "Use a recovery code"}
+              </button>
+              <button
+                type="button"
+                className="underline underline-offset-4 hover:text-signal"
+                onClick={() => {
+                  setMfa(null);
+                  setFactor("");
+                  setFormError(null);
+                }}
+              >
+                Back
+              </button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    );
   }
 
   return (

@@ -60,6 +60,24 @@ def create_refresh_token(user_id: str, expires_at: datetime) -> tuple[str, str, 
     return _encode(claims), jti, expires_at
 
 
+MFA_TOKEN_TTL_MINUTES = 5
+
+
+def create_mfa_token(user_id: str, remember_me: bool = False) -> str:
+    """Short-lived proof that the password step passed, redeemable only at /auth/mfa/verify. Its `type`
+    is `mfa`, so get_current_user (which demands `access`) and the refresh flow (`refresh`) refuse it."""
+    now = datetime.now(timezone.utc)
+    claims = {
+        "sub": user_id,
+        "remember_me": remember_me,
+        "jti": str(uuid.uuid4()),
+        "iat": now,
+        "exp": now + timedelta(minutes=MFA_TOKEN_TTL_MINUTES),
+        "type": "mfa",
+    }
+    return _encode(claims)
+
+
 def decode_token(token: str) -> dict:
     """Raises JWTError on invalid/expired token — caller translates to 401."""
     return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])

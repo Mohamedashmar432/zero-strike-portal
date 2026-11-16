@@ -65,6 +65,8 @@ background `asyncio.Task`.
   equivalents in `routers/scans.py` — deliberately split so a handler can't accidentally
   accept both.
 
+**TOTP MFA** (`services/mfa_service.py`, `routers/mfa.py`; see `docs/MFA.md`): optional per user. With MFA on, `POST /auth/login` returns `{mfa_required, mfa_token}` and no session; the `mfa_token` (5 min, `type: "mfa"`) is refused by `get_current_user` and redeemed only at `POST /auth/mfa/verify`, which is rate limited per IP and per user and rejects a replayed TOTP step. The secret is Fernet-encrypted (`security.encrypt_secret`), recovery codes are sha256 hashes consumed on use, and `mfa_required_for_admins` (default off) only flags `mfa_enrollment_required`, it never blocks sign-in. MCP/OAuth consent and SSO are not covered.
+
 **Project invites require a claim token, not just a matching email**
 (`services/auth_service.py: link_pending_invites`, `models/project_member.py`): registering with
 an allowed-domain address is not proof of mailbox ownership, so a pending `ProjectMember` (no
