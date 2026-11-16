@@ -42,6 +42,10 @@ class Project(Document):
     compliance_audit_scope: Literal["latest", "history"] | None = None
     compliance_auto_audit_on_scan: bool | None = None
     compliance_evidence_retention_days: int | None = None
+    # Retention twin: a project may only SHORTEN the workspace value (effective_retention_policy takes the min).
+    retention_scan_days: int | None = None
+    # Admin-set. While true the retention sweeper skips this project and purge/delete refuse without force.
+    legal_hold: bool = False
     # No twin for compliance_audit_ai_narrative on purpose: it authorises LLM spend, so it
     # stays workspace-only under require_admin.
     # Auto-fix: a project may switch it off, and may raise the confidence threshold. It can

@@ -56,6 +56,8 @@ def _to_response(ws: WorkspaceSettings) -> WorkspaceSettingsResponse:
         compliance_audit_ai_narrative=ws.compliance_audit_ai_narrative,
         compliance_auto_audit_on_scan=ws.compliance_auto_audit_on_scan,
         compliance_evidence_retention_days=ws.compliance_evidence_retention_days,
+        retention_scan_days=ws.retention_scan_days,
+        retention_report_raw_days=ws.retention_report_raw_days,
         signup_requires_approval=ws.signup_requires_approval,
         signup_notify_admin_ids=ws.signup_notify_admin_ids,
     )
@@ -223,6 +225,9 @@ async def _policy_response(project: Project, *, can_manage: bool) -> ProjectPoli
         compliance_audit_scope=project.compliance_audit_scope,
         compliance_auto_audit_on_scan=project.compliance_auto_audit_on_scan,
         compliance_evidence_retention_days=project.compliance_evidence_retention_days,
+        retention_scan_days=project.retention_scan_days,
+        effective_retention_scan_days=(await workspace_settings_service.effective_retention_policy(project)).scan_days,
+        legal_hold=project.legal_hold,
         auto_fix_enabled=project.auto_fix_enabled,
         auto_fix_confidence_threshold=project.auto_fix_confidence_threshold,
         report_template=project.report_template,

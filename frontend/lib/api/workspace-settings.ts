@@ -28,6 +28,10 @@ export interface WorkspaceSettings {
   compliance_audit_ai_narrative: boolean;
   compliance_auto_audit_on_scan: boolean;
   compliance_evidence_retention_days: number | null;
+  /** Admin-only. null = keep forever (default). 30–3650 days. Latest scans and the audit log are never swept. */
+  retention_scan_days: number | null;
+  /** Admin-only. Only the raw report blobs; findings stay. null = keep forever. */
+  retention_report_raw_days: number | null;
   signup_requires_approval: boolean;
   /** Admins who get the "new signup request" email. Empty = every active admin. */
   signup_notify_admin_ids: string[];
@@ -47,6 +51,8 @@ export type WorkspaceSettingsUpdate = Partial<
     | "compliance_audit_ai_narrative"
     | "compliance_auto_audit_on_scan"
     | "compliance_evidence_retention_days"
+    | "retention_scan_days"
+    | "retention_report_raw_days"
     | "signup_requires_approval"
     | "finding_review_required"
     | "risk_acceptance_review_required"

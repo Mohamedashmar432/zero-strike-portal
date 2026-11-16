@@ -41,6 +41,7 @@ export type Project = {
   last_scan_at: string | null;
   report_template: "standard" | "executive" | null;
   cicd_fail_on: "none" | "critical" | "high";
+  legal_hold?: boolean;
   created_at: string;
   updated_at: string;
   my_role: "owner" | "collaborator" | "admin";

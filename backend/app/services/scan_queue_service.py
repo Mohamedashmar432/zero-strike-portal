@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.job_queue import claim_next, drain_lock, reap_stuck
 from app.db.mongo import get_database
 from app.models.scan import Scan
-from app.services import cloud_scan_service, pipeline_alert_service, workdir_hygiene
+from app.services import cloud_scan_service, pipeline_alert_service, retention_service, workdir_hygiene
 
 logger = structlog.get_logger(__name__)
 
@@ -162,5 +162,6 @@ async def poll_loop() -> None:
             await sweep_stale_workdirs()
             await drain_queue()
             await pipeline_alert_service.tick()
+            await retention_service.tick()
         except Exception:
             logger.exception("scan queue poll tick failed")

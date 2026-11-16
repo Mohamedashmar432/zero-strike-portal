@@ -246,6 +246,8 @@ async def delete_project(project_id: str, user: User = Depends(get_current_user)
     await project_service.require_owner_or_admin(project_id, user)
     await audit_service.record(
         "Project Deleted", actor_user_id=str(user.id), project_id=project_id, metadata={"name": project.name}
+    if project.legal_hold:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This project is under legal hold; an admin must lift it first")
     )
     await project_service.delete_project_cascade(project)
 

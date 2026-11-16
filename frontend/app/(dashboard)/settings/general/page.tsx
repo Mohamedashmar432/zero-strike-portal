@@ -82,6 +82,8 @@ function WorkspaceDefaultsCard() {
         compliance_audit_ai_narrative: body.compliance_audit_ai_narrative,
         compliance_auto_audit_on_scan: body.compliance_auto_audit_on_scan,
         compliance_evidence_retention_days: body.compliance_evidence_retention_days,
+        retention_scan_days: body.retention_scan_days,
+        retention_report_raw_days: body.retention_report_raw_days,
         finding_review_required: body.finding_review_required,
         risk_acceptance_review_required: body.risk_acceptance_review_required,
         alert_emails_link_only: body.alert_emails_link_only,
@@ -376,6 +378,44 @@ function WorkspaceDefaultsCard() {
             <p className="text-xs text-muted-foreground">
               Completed audits older than this are deleted. Leave blank to keep them
               indefinitely, which is the default.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="retention-scan">Scan data retention (days)</Label>
+            <Input
+              id="retention-scan"
+              type="number"
+              min={30}
+              max={3650}
+              className="max-w-32"
+              placeholder="Forever"
+              value={form.retention_scan_days ?? ""}
+              onChange={(e) =>
+                setForm({ ...form, retention_scan_days: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+            <p className="text-xs text-muted-foreground">
+              Completed scans older than this lose their stored report and findings. Blank keeps them
+              forever, the default. Each repository&apos;s latest scan, accepted-risk evidence, the audit
+              log and projects under legal hold are never swept. Keeping 6-year records means leaving this
+              blank or setting 2190 or more.
+            </p>
+            <Label htmlFor="retention-raw">Raw report retention (days)</Label>
+            <Input
+              id="retention-raw"
+              type="number"
+              min={30}
+              max={3650}
+              className="max-w-32"
+              placeholder="Forever"
+              value={form.retention_report_raw_days ?? ""}
+              onChange={(e) =>
+                setForm({ ...form, retention_report_raw_days: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+            <p className="text-xs text-muted-foreground">
+              Removes only the large raw report files; findings and vulnerabilities stay. Blank keeps them.
             </p>
           </div>
 

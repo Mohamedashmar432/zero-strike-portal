@@ -117,6 +117,7 @@ class ProjectResponse(BaseModel):
     last_scan_at: datetime | None
     report_template: Literal["standard", "executive"] | None
     cicd_fail_on: Literal["none", "critical", "high"] = "high"
+    legal_hold: bool = False
     created_at: datetime
     updated_at: datetime
     my_role: Literal["owner", "collaborator", "admin"]

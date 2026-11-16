@@ -30,6 +30,10 @@ class PurgeRequest(BaseModel):
     # Typed by the admin in the UI. A Literal so a malformed client gets a 422 before
     # anything is deleted, rather than the handler having to remember to check.
     confirm: Literal["DELETE"]
+    # Offboarding guards (routers/admin_data.py): purging projects needs a fresh export or skip_export;
+    # a legal-hold project needs force. Both are recorded in the audit row.
+    skip_export: bool = False
+    force: bool = False
 
 
 class PurgeResponse(BaseModel):

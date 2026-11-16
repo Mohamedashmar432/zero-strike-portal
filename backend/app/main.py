@@ -26,6 +26,7 @@ from app.routers import (
     admin_ai_analytics,
     admin_data,
     auto_fix_quota,
+    admin_project_data,
     finding_reviews,
     admin_downloads,
     admin_mcp_tokens,
@@ -228,6 +229,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_data.router, prefix="/api/v1")
     app.include_router(auto_fix_quota.router, prefix="/api/v1")
     app.include_router(finding_reviews.router, prefix="/api/v1")
+    app.include_router(admin_project_data.router, prefix="/api/v1")
     app.include_router(risk_acknowledgements.router, prefix="/api/v1")
     app.include_router(risk_acknowledgements.public_router, prefix="/api/v1")
     app.include_router(report_templates.router, prefix="/api/v1")

@@ -27,7 +27,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getDataStats, purgeData, reapStuckScans } from "@/lib/api/admin-data";
+import { exportProjectData, getDataStats, purgeData, reapStuckScans, setLegalHold } from "@/lib/api/admin-data";
+import { saveBlob } from "@/lib/api/auto-fix";
 import { ApiError } from "@/lib/api/client";
 import { listProjects } from "@/lib/api/projects";
 import { queryKeys } from "@/lib/api/query-keys";
@@ -60,6 +61,21 @@ export default function DataSettingsPage() {
     queryKey: queryKeys.admin.dataStats(projectId),
     queryFn: () => getDataStats(projectId),
     enabled: isAdmin,
+  });
+
+  const selectedProject = projects?.items.find((p) => p.id === projectId);
+  const exportProject = useMutation({
+    mutationFn: () => exportProjectData(projectId as string),
+    onSuccess: ({ blob, filename }) => {
+      saveBlob(blob, filename ?? `project-${projectId}-export.zip`);
+      toast.success("Export downloaded. A purge of this project is now allowed for 24 hours.");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Export failed"),
+  });
+  const legalHold = useMutation({
+    mutationFn: (hold: boolean) => setLegalHold(projectId as string, hold),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.all() }),
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to change legal hold"),
   });
 
   const purge = useMutation({
@@ -175,6 +191,22 @@ export default function DataSettingsPage() {
           <p className="text-xs text-muted-foreground">
             Counts below reflect the selected scope.
           </p>
+          {projectId && (
+            <div className="space-y-2 pt-2">
+              <Button variant="outline" onClick={() => exportProject.mutate()} disabled={exportProject.isPending}>
+                {exportProject.isPending ? "Exporting…" : "Export project data"}
+              </Button>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={selectedProject?.legal_hold ?? false}
+                  disabled={legalHold.isPending}
+                  onChange={(e) => legalHold.mutate(e.target.checked)}
+                />
+                Legal hold: retention sweeps skip this project and purging needs a forced request
+              </label>
+            </div>
+          )}
         </CardContent>
       </Card>
 

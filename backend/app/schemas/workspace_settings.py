@@ -69,6 +69,8 @@ class WorkspaceSettingsResponse(BaseModel):
     compliance_audit_ai_narrative: bool
     compliance_auto_audit_on_scan: bool
     compliance_evidence_retention_days: int | None
+    retention_scan_days: int | None = None
+    retention_report_raw_days: int | None = None
     signup_requires_approval: bool
     signup_notify_admin_ids: list[str]
 
@@ -114,6 +116,9 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     # 0 is not "keep forever" -- null is. A 0-day retention would reap an audit the moment
     # it completed, which is never what someone means.
     compliance_evidence_retention_days: int | None = Field(default=None, ge=1, le=3650)
+    # Retention (None = keep forever). 30 days is the floor so a typo cannot wipe recent scans.
+    retention_scan_days: int | None = Field(default=None, ge=30, le=3650)
+    retention_report_raw_days: int | None = Field(default=None, ge=30, le=3650)
     signup_requires_approval: bool | None = None
     # Exemption policy, so admin-only with no project twin.
     finding_review_required: bool | None = None
@@ -144,6 +149,9 @@ class ProjectPolicyResponse(BaseModel):
     compliance_audit_scope: AuditScope | None
     compliance_auto_audit_on_scan: bool | None
     compliance_evidence_retention_days: int | None
+    retention_scan_days: int | None = None
+    effective_retention_scan_days: int | None = None
+    legal_hold: bool = False
     auto_fix_enabled: bool | None
     auto_fix_confidence_threshold: float | None
     report_template: str | None
@@ -189,6 +197,7 @@ class ProjectPolicyUpdateRequest(BaseModel):
     compliance_audit_scope: AuditScope | None = None
     compliance_auto_audit_on_scan: bool | None = None
     compliance_evidence_retention_days: int | None = Field(default=None, ge=1, le=3650)
+    retention_scan_days: int | None = Field(default=None, ge=30, le=3650)
     auto_fix_enabled: bool | None = None
     auto_fix_confidence_threshold: float | None = Field(default=None, ge=0, le=100)
     alert_emails_link_only: bool | None = None

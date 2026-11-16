@@ -231,6 +231,28 @@ async def effective_alert_email_policy(project: Project | None) -> AlertEmailPol
 
 
 @dataclass(frozen=True)
+class RetentionPolicy:
+    #: Days to keep a completed scan's raw report and findings; None = keep forever.
+    scan_days: int | None
+    #: Days to keep only the heavy raw_json/raw_html blobs; None = keep forever.
+    report_raw_days: int | None
+
+
+async def effective_retention_policy(project: Project | None) -> RetentionPolicy:
+    """Retention for one project. Tighten-only, resolved at read time: a project may set a SHORTER scan
+    window (min of the two when both are set; a project value alone still applies), never a longer one.
+    The raw-blob window is workspace-only, and is capped by the scan window since a scan swept whole has
+    no blob left to keep."""
+    ws = await get_workspace_settings()
+    days = [d for d in (ws.retention_scan_days, project.retention_scan_days if project else None) if d]
+    scan_days = min(days) if days else None
+    raw = ws.retention_report_raw_days
+    if scan_days is not None and raw is not None:
+        raw = min(raw, scan_days)
+    return RetentionPolicy(scan_days=scan_days, report_raw_days=raw)
+
+
+@dataclass(frozen=True)
 class LiveAlertPolicy:
     enabled: bool
     #: "critical" | "high" | "medium" | "off". "off" never meets any severity.

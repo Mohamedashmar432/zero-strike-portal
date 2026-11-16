@@ -108,6 +108,14 @@ class WorkspaceSettings(Document):
     # None = keep forever (today's behaviour).
     compliance_evidence_retention_days: int | None = None
 
+    # --- data retention (docs/RETENTION_AND_OFFBOARDING.md) ----------------------
+    # None = keep forever (the default; nothing is ever swept unless an admin opts in). Completed scans
+    # older than this lose their raw report and per-scan findings; Vulnerability rows, the audit log and
+    # each project's latest scan are never touched. Admin-only; a project may set a SHORTER value.
+    retention_scan_days: int | None = None
+    # Only the heavy Report.raw_json / raw_html blobs; findings and vulnerabilities stay.
+    retention_report_raw_days: int | None = None
+
     # --- signup approval -----------------------------------------------------
     # When on, a new registration is `pending` until an admin approves it. Only enforced while
     # an approved admin exists (auth_service.register), so the very first account can still

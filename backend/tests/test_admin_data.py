@@ -209,7 +209,7 @@ def test_purging_projects_also_removes_their_scan_data(client):
 
     r = client.post(
         "/api/v1/admin/data/purge",
-        json={"categories": ["projects"], "confirm": "DELETE"},
+        json={"categories": ["projects"], "confirm": "DELETE", "skip_export": True},
         headers=headers,
     )
     assert r.status_code == 200

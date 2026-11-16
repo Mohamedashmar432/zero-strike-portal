@@ -1,4 +1,4 @@
-import { apiFetch } from "./client";
+import { apiFetch, apiFetchBlob } from "./client";
 
 export type CollectionCount = { name: string; count: number };
 
@@ -33,6 +33,18 @@ export function purgeData(categories: string[], projectId?: string) {
     method: "POST",
     body: JSON.stringify({ categories, project_id: projectId ?? null, confirm: "DELETE" }),
   });
+}
+
+/** Offboarding export: a ZIP of the project's JSON plus a sha256 manifest. Required (within 24h) before purging a project. */
+export function exportProjectData(projectId: string) {
+  return apiFetchBlob(`/admin/projects/${encodeURIComponent(projectId)}/export`);
+}
+
+export function setLegalHold(projectId: string, legalHold: boolean) {
+  return apiFetch<{ project_id: string; legal_hold: boolean }>(
+    `/admin/projects/${encodeURIComponent(projectId)}/legal-hold`,
+    { method: "PUT", body: JSON.stringify({ legal_hold: legalHold }) },
+  );
 }
 
 export function reapStuckScans() {

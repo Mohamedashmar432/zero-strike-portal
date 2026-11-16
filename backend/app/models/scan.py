@@ -49,6 +49,8 @@ class Scan(Document):
     created_by: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
+    # Set by retention_service when this scan's raw report and per-scan findings were swept.
+    data_swept_at: datetime | None = None
     error_message: str | None = None
     # Coarse phase within status="running" -- cloud scans only, and advisory ONLY. The queue
     # claims and reaps on `status` (app.core.job_queue), so this must never be branched on; it
