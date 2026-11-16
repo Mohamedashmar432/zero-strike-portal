@@ -26,6 +26,7 @@ export type Report = {
   hostname: string | null;
   stats: ReportStats;
   diagnostics: { severity: string | null; message: string | null; location: string | null }[];
+  frameworks: { framework: string; confidence: string | null; files: number | null }[];
   html_available: boolean;
   generated_at: string;
 };

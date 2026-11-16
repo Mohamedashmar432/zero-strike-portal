@@ -26,6 +26,12 @@ class DiagnosticEmbedded(BaseModel):
     location: str | None = None
 
 
+class FrameworkRefEmbedded(BaseModel):
+    framework: str
+    confidence: str | None = None
+    files: int | None = None
+
+
 class Report(Document):
     scan_id: str
     project_id: str
@@ -39,6 +45,9 @@ class Report(Document):
     hostname: str | None = None
     stats: ScanStatsEmbedded = Field(default_factory=ScanStatsEmbedded)
     diagnostics: list[DiagnosticEmbedded] = []
+    # Web frameworks the scanner detected (fwdetect), independent of the scan_enable_framework_checks
+    # toggle — that toggle gates a separate misconfiguration rule scanner. Empty when none detected.
+    frameworks: list[FrameworkRefEmbedded] = []
     # Report content lives in Mongo (no filesystem volume). ponytail: ~10MB doc ceiling —
     # move to GridFS/Blob if reports ever get that big.
     raw_json: str | None = None

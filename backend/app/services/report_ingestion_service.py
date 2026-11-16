@@ -25,12 +25,13 @@ from app.models.finding import (
     TaintContextEmbedded,
 )
 from app.models.project import Project
-from app.models.report import DiagnosticEmbedded, Report, ScanStatsEmbedded
+from app.models.report import DiagnosticEmbedded, FrameworkRefEmbedded, Report, ScanStatsEmbedded
 from app.models.scan import Scan
 from app.services.secret_redaction import redact
 from app.schemas.report import (
     GoDiagnosticIn,
     GoFindingIn,
+    GoFrameworkRefIn,
     GoLocationIn,
     GoReportIn,
     GoStatsIn,
@@ -234,6 +235,10 @@ def _diagnostic(d: GoDiagnosticIn) -> DiagnosticEmbedded:
     )
 
 
+def _framework(f: GoFrameworkRefIn) -> FrameworkRefEmbedded:
+    return FrameworkRefEmbedded(framework=f.framework or "", confidence=f.confidence, files=f.files)
+
+
 async def _scan_finding_counts(scan_id: str) -> tuple[int, dict[str, int]]:
     """(total findings, per-severity counts) for one scan — a single scan_id-indexed $group.
     Only the five real severities land in the dict (null severity counts toward total only),
@@ -414,6 +419,7 @@ async def ingest(scan: Scan, report: GoReportIn, raw_json: str) -> int:
         hostname=report.hostname,
         stats=_stats(report.stats, counted, n_suppressed),
         diagnostics=diagnostics,
+        frameworks=[_framework(f) for f in report.frameworks],
         raw_json=stored_raw_json,
         json_uploaded_at=now,
     ).insert()

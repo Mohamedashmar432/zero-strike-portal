@@ -255,6 +255,7 @@ async def get_scan_report(scan_id: str, user: User = Depends(get_current_user)):
         hostname=doc.get("hostname"),
         stats=doc["stats"],
         diagnostics=doc.get("diagnostics", []),
+        frameworks=doc.get("frameworks", []),
         html_available=doc.get("raw_html") is not None,
         generated_at=doc["generated_at"],
     )

@@ -26,7 +26,7 @@ from app.models.finding import (
     SecretEmbedded,
     TaintContextEmbedded,
 )
-from app.models.report import DiagnosticEmbedded, ScanStatsEmbedded
+from app.models.report import DiagnosticEmbedded, FrameworkRefEmbedded, ScanStatsEmbedded
 
 _go = ConfigDict(populate_by_name=True, extra="ignore")
 
@@ -150,6 +150,15 @@ class GoExemptedIn(BaseModel):
     finding: GoFindingIn = Field(alias="Finding")
 
 
+class GoFrameworkRefIn(BaseModel):
+    """One framework detection tally (internal/report/report.go FrameworkRef)."""
+
+    model_config = _go
+    framework: str | None = Field(None, alias="Framework")
+    confidence: str | None = Field(None, alias="Confidence")
+    files: int | None = Field(None, alias="Files")
+
+
 class GoDependencyRefIn(BaseModel):
     """One parsed manifest entry of the scanner's dependency inventory (docs/LIVE_DEPENDENCY_ALERTS.md).
     Deliberately no severity: the report's CI gates grep `^      "Severity"` at exactly six spaces."""
@@ -188,6 +197,11 @@ class GoReportIn(BaseModel):
     # None: it means "this scanner build (or this run, no --enable-sca) reported no inventory", which
     # leaves the stored snapshot alone, while an empty list is a real, empty inventory that replaces it.
     dependencies: list[GoDependencyRefIn] | None = Field(None, alias="Dependencies")
+    # The scanner's framework-name detection (fwdetect) — unrelated to scan_enable_framework_checks,
+    # which gates a separate misconfiguration rule scanner. Omitted by the scanner when none detected.
+    frameworks: Annotated[list[GoFrameworkRefIn], BeforeValidator(_nz_list)] = Field(
+        default_factory=list, alias="Frameworks"
+    )
 
 
 # --- API response models (portal -> frontend) ---
@@ -240,5 +254,6 @@ class ReportResponse(BaseModel):
     hostname: str | None
     stats: ScanStatsEmbedded
     diagnostics: list[DiagnosticEmbedded]
+    frameworks: list[FrameworkRefEmbedded]
     html_available: bool
     generated_at: datetime

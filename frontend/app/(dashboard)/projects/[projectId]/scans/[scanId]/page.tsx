@@ -72,7 +72,14 @@ function findingVerdict(insight: FindingInsight | null | undefined): {
 }
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
-const KINDS: FindingKind[] = ["sast", "secret", "sca", "config"];
+const KINDS: FindingKind[] = ["sast", "secret", "sca", "config", "ioc"];
+const KIND_LABELS: Record<FindingKind, string> = {
+  sast: "Code (SAST)",
+  secret: "Secrets",
+  sca: "Dependencies (SCA)",
+  config: "Framework misconfig",
+  ioc: "IOC",
+};
 const ALL = "__all__";
 // Findings-per-page choices: default 15, selectable up to 30.
 const PAGE_SIZE_OPTIONS = [15, 20, 25, 30];
@@ -836,6 +843,33 @@ export default function ScanDetailPage() {
               <StatCard key={stat.label} size="sm" {...stat} />
             ))}
           </div>
+
+          {report != null && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span>Findings by scanner:</span>
+              {KINDS.map((k) => (
+                <Badge key={k} variant="outline">
+                  {KIND_LABELS[k]}: {report.stats.by_kind[k] ?? 0}
+                </Badge>
+              ))}
+            </div>
+          )}
+
+          {report != null && report.frameworks.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span>Frameworks detected:</span>
+              {report.frameworks.map((fw, i) => (
+                <Badge
+                  key={`${fw.framework}-${fw.confidence}-${i}`}
+                  variant="outline"
+                  title={fw.files != null ? `${fw.files} file(s)` : undefined}
+                >
+                  {fw.framework}
+                  {fw.confidence ? ` (${fw.confidence})` : ""}
+                </Badge>
+              ))}
+            </div>
+          )}
 
           <ScanRegressionSection projectId={projectId} scanId={scanId} />
 
