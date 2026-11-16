@@ -111,6 +111,16 @@ async def connect_to_mongo() -> None:
             RiskAcknowledgementBatch,
         ],
     )
+    await ensure_distributed_indexes()
+
+
+async def ensure_distributed_indexes() -> None:
+    """TTL indexes for the non-Beanie collections behind `distributed_locks_enabled` (core.mongo_lock,
+    core.rate_limit, core.dedupe). `_id` is already unique. Idempotent; expiry is also checked in
+    each query's filter, so the index (which Mongo sweeps about once a minute) is housekeeping."""
+    db = get_database()
+    for name in ("locks", "rate_limits", "dedupe_keys"):
+        await db[name].create_index("expires_at", expireAfterSeconds=0, name="ttl")
 
 
 async def close_mongo_connection() -> None:

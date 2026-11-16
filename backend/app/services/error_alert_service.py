@@ -54,7 +54,7 @@ async def alert_rows(rows: list[dict]) -> int:
             if not _eligible(row):
                 continue
             key = fingerprint(row["logger"], row["message"])
-            if not dedupe.alerts.first(
+            if not await dedupe.alerts.afirst(
                 f"portal.error:{key}", _WINDOW_SECONDS, group="portal.error", group_cap=_MAX_ALERTS_PER_WINDOW
             ):
                 continue

@@ -150,7 +150,7 @@ async def report_failures(version: str, os_arch: str | None = None):
             reason = _failure_reason(exc, checksums=os_arch is None)
             safe_version = re.sub(r"[^A-Za-z0-9._+-]", "?", version)[:64]
             target = os_arch or "checksums.txt"
-            if dedupe.alerts.first(
+            if await dedupe.alerts.afirst(
                 f"scanner.download_failed:{safe_version}:{target}:{reason}",
                 3600,
                 group="scanner.download_failed",

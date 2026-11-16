@@ -165,7 +165,7 @@ async def sync_repo(
     come through here, so lease, active-scan check, ls-remote and the up-to-date short circuit
     cannot drift between them. `triggered_by="cloud"` keeps a manual scan labelled as one."""
     project_id, repo_id = str(project.id), str(repo.id)
-    rate_limit.enforce(
+    await rate_limit.aenforce(
         f"repo-sync:{user.id}",
         settings.rate_limit_repo_sync_max_attempts,
         settings.rate_limit_repo_sync_window_seconds,

@@ -241,6 +241,10 @@ class Settings(BaseSettings):
     # the socket peer and ignore the header. See app.core.rate_limit.client_ip.
     trusted_proxy_hops: int = 0
 
+    # Multi-replica safety (docs/RESILIENCE_AND_DR.md). Off = per-process drain lock, rate limits and
+    # alert dedupe, exact on one replica. On = Mongo-backed (`locks`, `rate_limits`, `dedupe_keys`).
+    distributed_locks_enabled: bool = False
+
     # In-memory sliding-window rate limits (app.core.rate_limit) for auth endpoints.
     rate_limit_login_max_attempts: int = 10
     rate_limit_login_window_seconds: int = 60

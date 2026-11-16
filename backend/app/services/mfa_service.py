@@ -115,18 +115,18 @@ def _user_key(user_id: str) -> str:
     return f"mfa-user:{user_id}"
 
 
-def enforce_ip(ip: str) -> None:
-    rate_limit.enforce(f"mfa-ip:{ip}", settings.rate_limit_mfa_ip_max_attempts, settings.rate_limit_mfa_window_seconds)
+async def enforce_ip(ip: str) -> None:
+    await rate_limit.aenforce(f"mfa-ip:{ip}", settings.rate_limit_mfa_ip_max_attempts, settings.rate_limit_mfa_window_seconds)
 
 
-def user_locked(user_id: str) -> bool:
-    return not rate_limit.peek_ok(
+async def user_locked(user_id: str) -> bool:
+    return not await rate_limit.apeek_ok(
         _user_key(user_id), settings.rate_limit_mfa_user_max_failures, settings.rate_limit_mfa_window_seconds
     )
 
 
-def record_user_failure(user_id: str) -> None:
-    rate_limit.record_failure(_user_key(user_id), settings.rate_limit_mfa_window_seconds)
+async def record_user_failure(user_id: str) -> None:
+    await rate_limit.arecord_failure(_user_key(user_id), settings.rate_limit_mfa_window_seconds)
 
 
 async def check_second_factor(
@@ -134,7 +134,7 @@ async def check_second_factor(
 ) -> str:
     """Validates a TOTP code or recovery code for `user`. Returns "totp" or "recovery"; raises 401 (wrong)
     or 429 (locked). Never says which factor was wrong or whether the account exists. Caller saves `user`."""
-    if user_locked(str(user.id)):
+    if await user_locked(str(user.id)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts, try again later")
     method: str | None = None
     if code and await verify_totp(user, code):
@@ -142,7 +142,7 @@ async def check_second_factor(
     elif recovery_code and allow_recovery and consume_recovery_code(user, recovery_code):
         method = "recovery"
     if method is None:
-        record_user_failure(str(user.id))
+        await record_user_failure(str(user.id))
         await audit_service.record(
             "MFA Verify Failed",
             actor_user_id=str(user.id),

@@ -38,7 +38,7 @@ def _to_user_response(user: User) -> UserResponse:
 
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
 async def register(payload: RegisterRequest, request: Request, background: BackgroundTasks):
-    rate_limit.enforce(
+    await rate_limit.aenforce(
         f"register:{client_ip(request)}",
         settings.rate_limit_register_max_attempts,
         settings.rate_limit_register_window_seconds,
@@ -70,7 +70,7 @@ async def register(payload: RegisterRequest, request: Request, background: Backg
 
 @router.post("/login", response_model=TokenPairResponse | MfaRequiredResponse)
 async def login(payload: LoginRequest, request: Request):
-    rate_limit.enforce(
+    await rate_limit.aenforce(
         f"login:{client_ip(request)}:{payload.email.strip().lower()}",
         settings.rate_limit_login_max_attempts,
         settings.rate_limit_login_window_seconds,
@@ -82,13 +82,13 @@ async def login(payload: LoginRequest, request: Request):
     # correct password still succeeds even once the bucket is full.
     account_key = f"login-account:{payload.email.strip().lower()}"
     account_window = settings.rate_limit_login_account_window_seconds
-    account_ok = rate_limit.peek_ok(
+    account_ok = await rate_limit.apeek_ok(
         account_key, settings.rate_limit_login_account_max_attempts, account_window
     )
     try:
         user = await auth_service.authenticate(payload.email, payload.password)
     except auth_service.AuthError:
-        rate_limit.record_failure(account_key, account_window)
+        await rate_limit.arecord_failure(account_key, account_window)
         if not account_ok:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts, try again later")
         raise
@@ -152,7 +152,7 @@ async def forgot_password(payload: ForgotPasswordRequest, request: Request, back
         (f"forgot-password:{client_ip(request)}:{email}", settings.rate_limit_forgot_password_max_attempts),
         (f"forgot-password:email:{email}", settings.rate_limit_forgot_password_max_attempts),
     ):
-        rate_limit.enforce(key, cap, settings.rate_limit_forgot_password_window_seconds)
+        await rate_limit.aenforce(key, cap, settings.rate_limit_forgot_password_window_seconds)
     await auth_service.request_password_reset(payload.email, background)
     # Always the same message/status — must not reveal whether the email is registered.
     return MessageResponse(message="If that email is registered, a reset link has been sent.")

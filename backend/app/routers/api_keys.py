@@ -44,12 +44,12 @@ async def validate_key(payload: ApiKeyValidateRequest, request: Request):
     # valid scanner must never be locked out, a key-guessing client must be.
     bucket = f"apikey-validate:{client_ip(request)}"
     window = settings.rate_limit_apikey_validate_window_seconds
-    if not rate_limit.peek_ok(bucket, settings.rate_limit_apikey_validate_max_failures, window):
+    if not await rate_limit.apeek_ok(bucket, settings.rate_limit_apikey_validate_max_failures, window):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts, try again later")
     try:
         key = await api_key_service.resolve_api_key(payload.token, request)
     except HTTPException:
-        rate_limit.record_failure(bucket, window)
+        await rate_limit.arecord_failure(bucket, window)
         raise
     return ApiKeyValidateResponse(project_id=key.project_id, key_id=str(key.id), expires_at=key.expires_at)
 

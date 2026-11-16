@@ -64,7 +64,7 @@ async def notify_scan_failed(scan: Scan, message: str | None = None) -> None:
     """`scan.failed` with the context a person needs to act without opening the portal. Once per
     scan (a pipeline may report `failed` more than once). Never raises."""
     try:
-        if not dedupe.alerts.first(f"scan.failed:{scan.id}", 86400):
+        if not await dedupe.alerts.afirst(f"scan.failed:{scan.id}", 86400):
             return
         await notification_service.notify(
             "scan.failed",
@@ -147,7 +147,7 @@ async def check_silent(now: datetime | None = None) -> int:
         project = await Project.get(pid) if len(pid) == 24 else None
         if project is None or project.is_archived:
             continue
-        if not dedupe.alerts.first(f"pipeline.silent:{pid}:{now:%Y-%m-%d}", 86400):
+        if not await dedupe.alerts.afirst(f"pipeline.silent:{pid}:{now:%Y-%m-%d}", 86400):
             continue
         stamp = f"{last:%Y-%m-%d %H:%M UTC}"
         await notification_service.notify(

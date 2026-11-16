@@ -309,7 +309,7 @@ def _not_found() -> HTTPException:
 
 @public_router.post("/risk-acknowledgements/lookup", response_model=PublicAckLookupResponse)
 async def lookup_risk_acknowledgement(payload: PublicAckRequest, request: Request):
-    rate_limit.enforce(f"risk-ack:{rate_limit.client_ip(request)}", *_PUBLIC_LIMIT)
+    await rate_limit.aenforce(f"risk-ack:{rate_limit.client_ip(request)}", *_PUBLIC_LIMIT)
     found = await svc.lookup_by_token(payload.token)
     if found is None:
         raise _not_found()
@@ -337,7 +337,7 @@ async def lookup_risk_acknowledgement(payload: PublicAckRequest, request: Reques
 
 @public_router.post("/risk-acknowledgements/acknowledge", response_model=PublicAckResult)
 async def acknowledge_risk_by_link(payload: PublicAckRequest, request: Request):
-    rate_limit.enforce(f"risk-ack:{rate_limit.client_ip(request)}", *_PUBLIC_LIMIT)
+    await rate_limit.aenforce(f"risk-ack:{rate_limit.client_ip(request)}", *_PUBLIC_LIMIT)
     batch = await svc.acknowledge_by_token(payload.token)
     if batch is None:
         raise _not_found()

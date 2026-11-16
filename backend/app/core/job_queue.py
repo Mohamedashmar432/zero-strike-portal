@@ -12,28 +12,56 @@ reimplementing atomic claim + crash-recovery reap:
 """
 
 import asyncio
+import contextlib
 import weakref
 from datetime import datetime, timedelta, timezone
 
 from pymongo import ReturnDocument
+
+from app.core.config import settings
+from app.core.mongo_lock import mongo_lock
 
 _drain_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]]" = (
     weakref.WeakKeyDictionary()
 )
 
 
-def drain_lock(queue: str) -> asyncio.Lock:
-    """Serializes one queue's drain within this process. A drain reads free capacity, then claims —
-    read-then-write — and is called from the poll loop *and* whenever a job finishes or is created,
-    so two overlapping drains could both see the same free slot and push the queue past its cap.
+class _DrainLock:
+    """In-process asyncio lock in front of the Mongo lease: same-replica callers queue locally
+    (cheap), and only the one that holds the local lock contends for the lease."""
+
+    def __init__(self, name: str, local: asyncio.Lock):
+        self._name, self._local = name, local
+        self._lease: contextlib.AbstractAsyncContextManager | None = None
+
+    async def __aenter__(self):
+        await self._local.acquire()
+        try:
+            self._lease = mongo_lock(f"drain:{self._name}")
+            await self._lease.__aenter__()
+        except BaseException:
+            self._local.release()
+            raise
+
+    async def __aexit__(self, *exc):
+        try:
+            await self._lease.__aexit__(*exc)
+        finally:
+            self._local.release()
+
+
+def drain_lock(queue: str):
+    """Serializes one queue's drain. A drain reads free capacity, then claims -- read-then-write --
+    and is called from the poll loop *and* whenever a job finishes or is created, so two overlapping
+    drains could both see the same free slot and push the queue past its cap.
 
     Keyed by event loop because an asyncio.Lock binds to the loop it first waits on (tests run one
-    loop per test).
-    ponytail: per-process lock — exact on our single replica. Several replicas would need a
-    Mongo-side slot counter ($inc guarded by $lt cap) instead.
+    loop per test). With `settings.distributed_locks_enabled`, a Mongo lease (core/mongo_lock.py)
+    is also taken so the guarantee holds across replicas; off (default) it is per-process only.
     """
     locks = _drain_locks.setdefault(asyncio.get_running_loop(), {})
-    return locks.setdefault(queue, asyncio.Lock())
+    local = locks.setdefault(queue, asyncio.Lock())
+    return _DrainLock(queue, local) if settings.distributed_locks_enabled else local
 
 
 async def claim_next(model, queued_status: str, running_status: str, extra_unset: dict | None = None):

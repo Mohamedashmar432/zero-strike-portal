@@ -144,7 +144,7 @@ class _RateLimited:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             ip = rate_limit.client_ip(Request(scope))
-            if not rate_limit.limiter.check(f"{self.name}:{ip}", *self.limit):
+            if not await rate_limit.limiter.acheck(f"{self.name}:{ip}", *self.limit):
                 await JSONResponse(
                     {"error": "temporarily_unavailable", "error_description": "Too many requests"},
                     status_code=429,

@@ -70,10 +70,10 @@ async def disable(payload: MfaDisableRequest, request: Request, user: User = Dep
     if not user.mfa_enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, "MFA is not enabled")
     ip = client_ip(request)
-    if mfa_service.user_locked(str(user.id)):
+    if await mfa_service.user_locked(str(user.id)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts, try again later")
     if not security.verify_password(payload.password, user.password_hash):
-        mfa_service.record_user_failure(str(user.id))
+        await mfa_service.record_user_failure(str(user.id))
         await audit_service.record(
             "MFA Verify Failed", actor_user_id=str(user.id), ip_address=ip, metadata={"used": "password"}
         )
@@ -107,7 +107,7 @@ async def regenerate_recovery_codes(
 @router.post("/verify", response_model=TokenPairResponse)
 async def verify(payload: MfaVerifyRequest, request: Request):
     ip = client_ip(request)
-    mfa_service.enforce_ip(ip)
+    await mfa_service.enforce_ip(ip)
     try:
         claims = security.decode_token(payload.mfa_token)
     except security.JWTError:
