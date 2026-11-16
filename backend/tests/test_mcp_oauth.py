@@ -703,6 +703,7 @@ def test_list_findings_exposes_the_vulnerability_id_the_write_tool_needs(client,
 
 def test_mark_false_positive_takes_effect_at_once_when_review_is_off(client, owner):
     headers, token = owner
+    _set_review_required(False)
     project = _project(client, headers)
     _seed(project["id"])
     vid = _vuln_id(project["id"])

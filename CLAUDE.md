@@ -189,8 +189,13 @@ explicit `depth: "with_ai_narrative"` still 409s.
 `routers/finding_reviews.py`; see `docs/FINDING_REVIEW.md`): a member's false positive (code
 findings only) or accepted risk (any finding kind; comment of 40+ chars, `validate_risk_comment`) is a *request*
 on `Vulnerability.review`. Whether it needs an admin is a per-kind workspace toggle, both admin-only, no project
-twin, default **off**: `finding_review_required` for false positives, `risk_acceptance_review_required` for accepted
-risk. Off, `request_review` accepts it immediately ("Auto-accepted: admin review is off", audit
+twin, default **on**: `finding_review_required` for false positives, `risk_acceptance_review_required` for accepted
+risk (existing workspaces are flipped on once by the startup migration `migrate_review_defaults_v2`, which keeps a flag an
+admin explicitly set to false per the audit log). An admin cannot approve their own request (403) unless they are the
+only active admin (audited `self_approved`). An accepted risk expires after 90 days by default (`expires_at`,
+`risk_acceptance_default_expiry_days`, `decide` takes `expires_in_days` 1-365): `expire_accepted_risks()` sets the review
+to status `expired`, keeps `reviewed_at`, and reopens the finding like a revoke; false positives never expire and rows
+accepted before expiry existed have none. Off, `request_review` accepts it immediately ("Auto-accepted: admin review is off", audit
 `Finding Review Auto-Accepted`) through the same `_apply_acceptance` helper `decide` uses; on, it changes nothing
 until a portal admin accepts it. Flipping a flag never touches pending or accepted rows. An admin can revoke either
 way, and a finding with an accepted review cannot be reopened by status change (409) until revoked. Approval

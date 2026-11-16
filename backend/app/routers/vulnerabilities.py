@@ -158,7 +158,7 @@ def _filters(
     path: str | None = Query(None, description="substring of the file path"),
     assignee: str | None = Query(None, description="comma-separated user ids; __none__ = unassigned"),
     assignee_user_id: str | None = Query(None, description="legacy single-user form of `assignee`"),
-    review_state: str | None = Query(None, description="comma-separated: none,pending,accepted,rejected,revoked"),
+    review_state: str | None = Query(None, description="comma-separated: none,pending,accepted,rejected,revoked,expired"),
     review_kind: str | None = Query(None, description="comma-separated: false_positive,accepted_risk"),
     age: str | None = Query(None, description="comma-separated: 7d,30d,90d (first seen within), 90d+ (older)"),
     regression_state: str | None = Query(None),

@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api/client";
 import {
@@ -41,6 +42,7 @@ const STATUS_TAG: Record<ReviewStatus, string> = {
   accepted: "border-status-success bg-status-success-tint text-status-success",
   rejected: "border-severity-critical bg-severity-critical-tint text-severity-critical",
   revoked: "border-severity-high bg-severity-high-tint text-severity-high",
+  expired: "border-severity-high bg-severity-high-tint text-severity-high",
 };
 
 const KIND_LABEL = { false_positive: "False positive", accepted_risk: "Accepted risk" } as const;
@@ -54,6 +56,7 @@ export default function FindingReviewsPage() {
   const [search, setSearch] = useState("");
   const [action, setAction] = useState<Action | null>(null);
   const [comment, setComment] = useState("");
+  const [expiresInDays, setExpiresInDays] = useState("90");
 
   const { data, isLoading, isError } = useQuery({
     queryKey: queryKeys.admin.findingReviews(filter),
@@ -70,8 +73,12 @@ export default function FindingReviewsPage() {
     toast.error(err instanceof ApiError ? err.message : "Could not record the decision.");
 
   const decide = useMutation({
-    mutationFn: ({ id, accept }: { id: string; accept: boolean }) =>
-      decideFindingReview(id, { decision: accept ? "accept" : "reject", ...(comment.trim() ? { comment: comment.trim() } : {}) }),
+    mutationFn: ({ id, accept, expiresInDays }: { id: string; accept: boolean; expiresInDays?: number }) =>
+      decideFindingReview(id, {
+        decision: accept ? "accept" : "reject",
+        ...(comment.trim() ? { comment: comment.trim() } : {}),
+        ...(accept && expiresInDays ? { expires_in_days: expiresInDays } : {}),
+      }),
     onSuccess: (r) =>
       done(
         r.review.status === "accepted"
@@ -137,6 +144,7 @@ export default function FindingReviewsPage() {
                 { value: "accepted", label: "Accepted" },
                 { value: "rejected", label: "Rejected" },
                 { value: "revoked", label: "Revoked" },
+                { value: "expired", label: "Expired" },
               ],
             },
             {
@@ -226,6 +234,12 @@ export default function FindingReviewsPage() {
                     <span className={cn("legend rounded-sm border-l-2 px-1.5 py-0.5", STATUS_TAG[r.review.status])}>
                       {r.review.status}
                     </span>
+                    {r.review.kind === "accepted_risk" && (r.review.status === "accepted" || r.review.status === "expired") && (
+                      <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                        {r.review.status === "expired" ? "Expired " : "Expires "}
+                        {r.review.expires_at ? new Date(r.review.expires_at).toLocaleDateString() : "· No expiry"}
+                      </span>
+                    )}
                     {r.review.reviewed_at && (
                       <span className="mt-0.5 block max-w-56 whitespace-normal text-[11px] leading-snug text-muted-foreground">
                         {r.reviewed_by_email ?? "admin"}
@@ -293,6 +307,22 @@ export default function FindingReviewsPage() {
                   className="min-h-16"
                 />
               </div>
+              {action?.mode === "decide" && target.review.kind === "accepted_risk" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="review-expires" className="legend text-muted-foreground">
+                    Expires in days (1-365)
+                  </Label>
+                  <Input
+                    id="review-expires"
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={expiresInDays}
+                    onChange={(e) => setExpiresInDays(e.target.value)}
+                    className="w-28"
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -317,7 +347,16 @@ export default function FindingReviewsPage() {
                 >
                   <X /> Reject
                 </Button>
-                <Button disabled={busy} onClick={() => target && decide.mutate({ id: target.vulnerability_id, accept: true })}>
+                <Button disabled={busy} onClick={() => {
+                    if (!target) return;
+                    const days = Number(expiresInDays);
+                    const valid = Number.isInteger(days) && days >= 1 && days <= 365;
+                    decide.mutate({
+                      id: target.vulnerability_id,
+                      accept: true,
+                      expiresInDays: target.review.kind === "accepted_risk" && valid ? days : undefined,
+                    });
+                  }}>
                   <Check /> {decide.isPending ? "Saving…" : "Accept"}
                 </Button>
               </>

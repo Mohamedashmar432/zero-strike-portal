@@ -16,7 +16,7 @@ export type FixStatus = "open" | "reopened" | "fixed" | "dismissed";
 // backend FindingReview (docs/FINDING_REVIEW.md): a request for a finding to stop blocking CI,
 // decided by a portal admin. Only an "accepted" review exempts the finding, and only at file_path.
 export type ReviewKind = "false_positive" | "accepted_risk";
-export type ReviewStatus = "pending" | "accepted" | "rejected" | "revoked";
+export type ReviewStatus = "pending" | "accepted" | "rejected" | "revoked" | "expired";
 export type FindingReview = {
   kind: ReviewKind;
   status: ReviewStatus;
@@ -29,6 +29,8 @@ export type FindingReview = {
   reviewed_by_email: string | null;
   reviewed_at: string | null;
   review_comment: string | null;
+  /** Accepted risks only; null = no expiry (false positives, and risks accepted before expiry existed). */
+  expires_at: string | null;
 };
 
 // project_stats_service._UNLINKED -- the sentinel repo_scope_key for scans matching no

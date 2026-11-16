@@ -10,18 +10,22 @@ again; and any project member could make that call alone.
 Now a member *requests* an exemption, a portal admin decides, and an accepted exemption stops the
 finding counting in the portal **and** in the CI gate, with no change to anyone's YAML.
 
-## Admin review is a workspace setting (default off)
+## Admin review is a workspace setting (default on)
 
 `WorkspaceSettings.finding_review_required` (Settings > General > Finding review, `PUT
 /api/v1/workspace-settings`, admin only, no project twin) decides whether a request needs an admin.
 
-- **Off (default).** A member's request is accepted the moment it is made
+- **Off.** A member's request is accepted the moment it is made
   (`finding_review_service.request_review`): review status `accepted`, reviewed by the requester,
   comment "Auto-accepted: admin review is off", the finding resolved as false positive (or
   accepted risk) and exempt from the next scan. Audit row `Finding Review Auto-Accepted`. The
   requester is notified (`finding.review_decided`); no admin is. The row appears on Finding Reviews
   as accepted and an admin can still revoke it.
-- **On.** Everything below: the request stays pending, the finding keeps blocking, an admin decides.
+- **On (default).** Everything below: the request stays pending, the finding keeps blocking, an admin decides.
+  Both switches default on for new workspaces. For an existing workspace, the startup migration
+  `migrate_review_defaults_v2` (marker `review_defaults_v2_applied`, runs once) flips each switch on unless the
+  audit log shows an admin explicitly set it to false; it writes a `Workspace Settings Migrated` audit row
+  and notifies admins, and never touches Vulnerability rows.
 
 Flipping the setting never rewrites history: pending requests stay pending (admins still decide
 them) and accepted exemptions stay accepted. Acceptance side effects live in one helper
@@ -36,8 +40,16 @@ them) and accepted exemptions stay accepted. Acceptance side effects live in one
 
 A portal admin (`User.role == "admin"`) accepts or rejects (rejecting needs a comment) on
 **Administration > Finding Reviews**, and can later revoke an acceptance (comment required), which
-reopens the finding so the next run blocks again. Admins may approve their own request; the audit
-row records `self_approved: true`. Accepted exemptions never expire; they end on revoke, or when the
+reopens the finding so the next run blocks again. An admin cannot approve their own request (403) unless they are the only active
+admin; that exception is audited with `self_approved: true`. Rejecting your own request is allowed.
+
+**Expiry.** An accepted risk expires: `FindingReview.expires_at` is set on acceptance (default
+`risk_acceptance_default_expiry_days` = 90; the approving admin may pass `expires_in_days` 1-365 to `decide`).
+False positives never expire, and risks accepted before expiry existed keep `expires_at = null` (no expiry).
+`expire_accepted_risks()` (run at startup and at the top of `accepted_exemptions`) sets the review to the
+`expired` status, keeps `reviewed_at` unchanged (so older risk acknowledgements stop counting), reopens the
+finding like a revoke, writes a `Finding Review Expired` audit row (actor `system`) and notifies the requester.
+An expired finding can be requested again. False-positive exemptions otherwise end on revoke, or when the
 code changes enough to change the fingerprint.
 
 Every step writes an audit row (`Finding Review Requested / Accepted / Rejected / Revoked / Migrated`)
@@ -82,7 +94,7 @@ See `docs/RISK_ACCEPT_REVIEW_AND_VULN_REDESIGN.md` for the full design.
 - **Any finding kind** can be accepted as a risk (`finding_review_service.kinds_allowed`); false positive
   stays code-only. A request of the other kind while one is pending is a 409.
 - **Two independent switches.** `finding_review_required` now governs false positives only;
-  `risk_acceptance_review_required` (admin-only, no project twin, default off) governs accepted risk. A
+  `risk_acceptance_review_required` (admin-only, no project twin, default on) governs accepted risk. A
   startup migration (`migrate_risk_review_toggle`) seeds the new one from the old one when it was never
   stored, so an upgrade never loosens review.
 - **The justification is validated** (`validate_risk_comment`): at least 40 characters, at least 6 words of

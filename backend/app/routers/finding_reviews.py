@@ -22,7 +22,7 @@ from app.services import finding_review_service
 
 router = APIRouter(tags=["finding-reviews"])
 
-_STATUSES = ("pending", "accepted", "rejected", "revoked")
+_STATUSES = ("pending", "accepted", "rejected", "revoked", "expired")
 
 
 async def _items(rows: list[Vulnerability]) -> list[FindingReviewItem]:
@@ -87,7 +87,7 @@ async def decide_finding_review(
     vulnerability_id: str, payload: FindingReviewDecision, user: User = Depends(require_admin)
 ):
     v = await _get_reviewed_or_404(vulnerability_id)
-    v = await finding_review_service.decide(v, payload.decision == "accept", payload.comment, user)
+    v = await finding_review_service.decide(v, payload.decision == "accept", payload.comment, user, expires_in_days=payload.expires_in_days)
     return (await _items([v]))[0]
 
 

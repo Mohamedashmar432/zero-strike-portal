@@ -187,17 +187,32 @@ def test_exemptions_never_cross_projects(client):
     assert _exemptions(client, member, other["id"]) == []
 
 
-def test_self_approval_is_allowed_and_recorded(client):
+def _audit(action, vid):
+    async def go():
+        return await AuditLog.find_one(AuditLog.action == action, AuditLog.target_id == vid)
+
+    return asyncio.run(go())
+
+
+def test_self_approval_is_refused_when_another_admin_exists(client):
     _member, admin, pid = _setup(client, "g")
-    # The admin is not a project member but, as portal admin, may request and approve.
+    register_and_login(client, email="admin-g2@zs.dev")
+    _promote_to_admin("admin-g2@zs.dev")
+    _request(client, admin, pid, "fp-sqli", status="resolved", resolution_reason="false_positive", resolution_comment="c")
+    vid = _vuln_id(pid, "fp-sqli")
+    r = client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "accept"}, headers=admin)
+    assert r.status_code == 403 and "own request" in r.json()["detail"]
+    # Rejecting your own request stays allowed.
+    r = client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "reject", "comment": "withdrawn"}, headers=admin)
+    assert r.status_code == 200 and r.json()["review"]["status"] == "rejected"
+
+
+def test_sole_admin_may_approve_their_own_request_and_it_is_audited(client):
+    _member, admin, pid = _setup(client, "g")
     _request(client, admin, pid, "fp-sqli", status="resolved", resolution_reason="false_positive", resolution_comment="c")
     vid = _vuln_id(pid, "fp-sqli")
     assert client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "accept"}, headers=admin).status_code == 200
-
-    async def audit():
-        return await AuditLog.find_one(AuditLog.action == "Finding Review Accepted", AuditLog.target_id == vid)
-
-    assert asyncio.run(audit()).metadata["self_approved"] is True
+    assert _audit("Finding Review Accepted", vid).metadata["self_approved"] is True
 
 
 def test_unreviewed_false_positives_migrate_to_pending_and_dependencies_reopen(client):
@@ -318,3 +333,137 @@ def test_false_positive_status_filter_lists_only_accepted_false_positives(client
     rows = client.get(url, params={"status": "false_positive"}, headers=member).json()
     assert rows["total"] == 1 and rows["items"][0]["id"] == _vuln_id(pid, "fp-sqli")
     assert client.get(url, params={"status": "open"}, headers=member).json()["total"] == 1  # the dependency one
+
+
+# --- defaults v2 migration -----------------------------------------------------------------------
+
+
+def _store_legacy_settings(**flags):
+    """A workspace document as stored before the new defaults: no marker, old (off) switches."""
+    from app.models.workspace_settings import WorkspaceSettings
+
+    async def go():
+        coll = WorkspaceSettings.get_pymongo_collection()
+        await coll.delete_many({})
+        await coll.insert_one({"finding_review_required": False, "risk_acceptance_review_required": False, **flags})
+
+    asyncio.run(go())
+
+
+def _stored_settings():
+    from app.models.workspace_settings import WorkspaceSettings
+
+    return asyncio.run(WorkspaceSettings.get_pymongo_collection().find_one({}))
+
+
+def test_defaults_v2_migration_flips_both_switches_and_is_idempotent(client):
+    member, _admin, pid = _setup(client, "p")
+    _request(client, member, pid, "fp-sqli", status="resolved", resolution_reason="false_positive", resolution_comment="c")
+    before = asyncio.run(Vulnerability.find({"project_id": pid}).to_list())
+    _store_legacy_settings()
+    assert asyncio.run(finding_review_service.migrate_review_defaults_v2()) is True
+    doc = _stored_settings()
+    assert doc["finding_review_required"] is True and doc["risk_acceptance_review_required"] is True
+    assert doc["review_defaults_v2_applied"] is True
+    assert asyncio.run(finding_review_service.migrate_review_defaults_v2()) is False  # idempotent
+    row = asyncio.run(AuditLog.find_one(AuditLog.action == "Workspace Settings Migrated"))
+    assert row.actor_type == "system" and row.metadata["before"]["finding_review_required"] is False
+    assert row.metadata["after"]["finding_review_required"] is True
+    after = asyncio.run(Vulnerability.find({"project_id": pid}).to_list())
+    assert [v.model_dump() for v in before] == [v.model_dump() for v in after]  # vulnerabilities untouched
+
+
+def test_defaults_v2_migration_respects_an_explicit_off_in_the_audit_log(client):
+    _member, admin, _pid = _setup(client, "q")
+    r = client.put("/api/v1/workspace-settings", json={"risk_acceptance_review_required": False}, headers=admin)
+    assert r.status_code == 200
+    _store_legacy_settings()
+    asyncio.run(finding_review_service.migrate_review_defaults_v2())
+    doc = _stored_settings()
+    assert doc["finding_review_required"] is True
+    assert doc["risk_acceptance_review_required"] is False  # an admin chose it
+
+
+def test_defaults_v2_migration_does_nothing_without_a_stored_singleton(client):
+    from app.models.workspace_settings import WorkspaceSettings
+
+    asyncio.run(WorkspaceSettings.get_pymongo_collection().delete_many({}))
+    assert asyncio.run(finding_review_service.migrate_review_defaults_v2()) is False
+    assert _stored_settings() is None
+
+
+# --- accepted-risk expiry ------------------------------------------------------------------------
+
+
+def _age_expiry(pid, fp, days=-1):
+    from datetime import timedelta
+
+    async def go():
+        v = await Vulnerability.find_one(Vulnerability.project_id == pid, Vulnerability.fingerprint == fp)
+        v.review.expires_at = datetime.now(timezone.utc) + timedelta(days=days)
+        await v.save()
+
+    asyncio.run(go())
+
+
+def _get_vuln(pid, fp):
+    return asyncio.run(Vulnerability.find_one(Vulnerability.project_id == pid, Vulnerability.fingerprint == fp))
+
+
+def test_accepted_risk_gets_default_expiry_and_admin_can_choose_days(client):
+    from datetime import timedelta
+
+    member, admin, pid = _setup(client, "r")
+    _request(client, member, pid, "fp-dep", status="accepted_risk", resolution_comment=RISK_COMMENT)
+    vid = _vuln_id(pid, "fp-dep")
+    assert client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "accept", "expires_in_days": 400},
+                       headers=admin).status_code == 422
+    r = client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "accept", "expires_in_days": 30}, headers=admin)
+    assert r.status_code == 200
+    exp = _get_vuln(pid, "fp-dep").review.expires_at
+    left = exp.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)
+    assert timedelta(days=29) < left <= timedelta(days=30)
+
+
+def test_auto_accepted_risk_defaults_to_ninety_days_and_false_positive_never_expires(client):
+    member, _admin, pid = _setup(client, "s", required=False)
+    _request(client, member, pid, "fp-dep", status="accepted_risk", resolution_comment=RISK_COMMENT)
+    _request(client, member, pid, "fp-sqli", status="resolved", resolution_reason="false_positive", resolution_comment="c")
+    exp = _get_vuln(pid, "fp-dep").review.expires_at.replace(tzinfo=timezone.utc)
+    assert 89 <= (exp - datetime.now(timezone.utc)).days <= 90
+    assert _get_vuln(pid, "fp-sqli").review.expires_at is None
+
+
+def test_expired_accepted_risk_reopens_leaves_the_gate_and_can_be_requested_again(client):
+    member, admin, pid = _setup(client, "t")
+    _request(client, member, pid, "fp-dep", status="accepted_risk", resolution_comment=RISK_COMMENT)
+    vid = _vuln_id(pid, "fp-dep")
+    client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "accept"}, headers=admin)
+    assert [e["fingerprint"] for e in _exemptions(client, member, pid)] == ["fp-dep"]
+    reviewed_at = _get_vuln(pid, "fp-dep").review.reviewed_at
+    _age_expiry(pid, "fp-dep")
+    assert _exemptions(client, member, pid) == []  # accepted_exemptions sweeps first
+    v = _get_vuln(pid, "fp-dep")
+    assert v.review.status == "expired" and v.status == "open"
+    assert v.review.reviewed_at == reviewed_at
+    assert asyncio.run(finding_review_service.expire_accepted_risks()) == 0
+    assert _audit("Finding Review Expired", vid).actor_type == "system"
+    titles = [n["title"] for n in client.get("/api/v1/notifications?limit=20", headers=member).json()["items"]]
+    assert "Your accepted risk expired" in titles
+    r = _request(client, member, pid, "fp-dep", status="accepted_risk", resolution_comment=RISK_COMMENT)
+    assert r.status_code == 200 and r.json()["review"]["status"] == "pending"
+
+
+def test_accepted_risk_without_expiry_is_never_expired(client):
+    member, admin, pid = _setup(client, "u")
+    _request(client, member, pid, "fp-dep", status="accepted_risk", resolution_comment=RISK_COMMENT)
+    client.post(f"{REVIEWS}/{_vuln_id(pid, 'fp-dep')}/decide", json={"decision": "accept"}, headers=admin)
+
+    async def clear():
+        v = await Vulnerability.find_one(Vulnerability.project_id == pid, Vulnerability.fingerprint == "fp-dep")
+        v.review.expires_at = None
+        await v.save()
+
+    asyncio.run(clear())
+    assert asyncio.run(finding_review_service.expire_accepted_risks()) == 0
+    assert _get_vuln(pid, "fp-dep").review.status == "accepted"

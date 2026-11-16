@@ -27,6 +27,7 @@ export type FindingReviewItem = {
     reviewed_by_user_id: string | null;
     reviewed_at: string | null;
     review_comment: string | null;
+    expires_at: string | null;
   };
   requested_by_email: string | null;
   reviewed_by_email: string | null;
@@ -45,7 +46,7 @@ export function listFindingReviews(status: ReviewStatus) {
   return apiFetch<FindingReviewList>(`/admin/finding-reviews?status=${status}`);
 }
 
-export function decideFindingReview(vulnerabilityId: string, body: { decision: "accept" | "reject"; comment?: string }) {
+export function decideFindingReview(vulnerabilityId: string, body: { decision: "accept" | "reject"; comment?: string; expires_in_days?: number }) {
   return apiFetch<FindingReviewItem>(`/admin/finding-reviews/${vulnerabilityId}/decide`, {
     method: "POST",
     body: JSON.stringify(body),

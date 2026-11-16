@@ -13,7 +13,7 @@ from app.models.finding import Finding, LocationEmbedded
 from app.models.finding_comment import FindingComment
 from app.models.scan import Scan
 from app.models.vulnerability import Vulnerability
-from app.services import vulnerability_service
+from app.services import vulnerability_service, workspace_settings_service
 from tests.test_auth_flow import register_and_login
 from tests.test_users import _admin_headers
 
@@ -314,7 +314,18 @@ def test_unknown_status_is_422(client):
 RISK_COMMENT = "Reviewed with the owner: the endpoint is internal only and gated by the gateway."
 
 
+def _review_off():
+    """These tests exercise accepted-risk state, not the admin queue: switch admin review off so a request
+    is accepted at once (the portal default is on)."""
+    asyncio.run(
+        workspace_settings_service.update_workspace_settings(
+            finding_review_required=False, risk_acceptance_review_required=False
+        )
+    )
+
+
 def test_accepted_risk_leaves_first_seen_and_assignee_untouched(client):
+    _review_off()
     owner = register_and_login(client, email="vuln-accepted@zs.dev")
     headers = _headers(owner)
     project = _create_project(client, headers)
@@ -372,6 +383,7 @@ def test_accepted_risk_without_comment_is_rejected(client):
 
 def test_collaborator_may_request_accepted_risk(client):
     """Accepted risk is a request any member can make (admin review, when on, is the gate)."""
+    _review_off()
     owner = register_and_login(client, email="vuln-ar-owner@zs.dev")
     headers = _headers(owner)
     project = _create_project(client, headers)

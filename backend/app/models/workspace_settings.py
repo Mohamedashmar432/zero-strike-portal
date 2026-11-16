@@ -31,16 +31,20 @@ class WorkspaceSettings(Document):
     # ai_provider_config_service.resolve_failover_configs().
     project_byok_enabled: bool = False
 
-    # Finding review policy (docs/FINDING_REVIEW.md). False (the default): a member's false positive /
-    # accepted-risk request is accepted the moment it is made, so it stops blocking CI on the next scan.
-    # True: it stays pending until a portal admin accepts it. Exemption policy, so admin-only with no
-    # project twin. Read by finding_review_service.request_review only; flipping it never touches
+    # Finding review policy (docs/FINDING_REVIEW.md). True (the default): a member's false positive /
+    # accepted-risk request stays pending until a portal admin accepts it. False: it is accepted the
+    # moment it is made, so it stops blocking CI on the next scan. Exemption policy, so admin-only with
+    # no project twin. Read by finding_review_service.request_review only; flipping it never touches
     # requests already pending or exemptions already accepted.
-    finding_review_required: bool = False
+    finding_review_required: bool = True
     # The same switch for accepted-risk requests (any finding kind), independent of the one above, which
     # now governs false positives only. Seeded from finding_review_required at startup when absent
-    # (finding_review_service.migrate_risk_review_toggle) so an upgrade never loosens review.
-    risk_acceptance_review_required: bool = False
+    # (finding_review_service.migrate_risk_review_toggle) so an upgrade never loosens review. Also defaults
+    # on; see review_defaults_v2_applied.
+    risk_acceptance_review_required: bool = True
+    # Marker for finding_review_service.migrate_review_defaults_v2: the one-time flip of both switches
+    # from the old default (off) to on for existing workspaces. Absent on stored documents until it runs.
+    review_defaults_v2_applied: bool = False
 
     # --- live dependency alerts (docs/LIVE_DEPENDENCY_ALERTS.md) ---------------
     # Alert a project when a newly published advisory affects a package in its dependency inventory.

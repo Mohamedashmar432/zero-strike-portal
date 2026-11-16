@@ -31,6 +31,7 @@ const REVIEW_LABELS: Record<string, string> = {
   accepted: "Accepted",
   rejected: "Rejected",
   revoked: "Revoked",
+  expired: "Expired",
 };
 const REVIEW_KIND_LABELS: Record<string, string> = { false_positive: "False positive", accepted_risk: "Accepted risk" };
 const FIX_LABELS: Record<string, string> = { open: "Open", reopened: "Reopened", fixed: "Fixed", dismissed: "Dismissed" };

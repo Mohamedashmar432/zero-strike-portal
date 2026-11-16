@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     # Floored at 1 in code: 0 would prune the binary that was just published.
     scanner_binary_retention_count: int = 1
     scan_timeout_seconds: int = 900
+    # An accepted risk lapses after this many days unless the approving admin chose another (1-365).
+    risk_acceptance_default_expiry_days: int = 90
     max_concurrent_cloud_scans: int = 2
     # Cloud scans a project may start per calendar month (UTC) unless an admin overrides it on the
     # project (docs/PROJECT_INSIGHTS_AND_CLOUD_SCAN_QUOTA.md). CI/CD scans are never counted.

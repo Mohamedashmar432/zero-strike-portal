@@ -13,10 +13,11 @@ See docs/FINDING_REVIEW.md.
 """
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, status
 
+from app.core.config import settings
 from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.models.vulnerability import FindingReview, ReviewKind, Vulnerability
@@ -72,7 +73,9 @@ def _review_required(kind: ReviewKind, ws) -> bool:
     return ws.risk_acceptance_review_required if kind == "accepted_risk" else ws.finding_review_required
 
 
-def _apply_acceptance(vuln: Vulnerability, review: FindingReview, now: datetime) -> None:
+def _apply_acceptance(
+    vuln: Vulnerability, review: FindingReview, now: datetime, expires_in_days: int | None = None
+) -> None:
     """What an accepted review does to the vulnerability, shared by an admin's `decide` and the
     auto-accept in `request_review` so the two can never drift. Sets the same status/reason a direct
     triage used to, so every existing reader (fix_status, the Scan Engine's false-positive stats,
@@ -83,6 +86,9 @@ def _apply_acceptance(vuln: Vulnerability, review: FindingReview, now: datetime)
         vuln.resolved_at = now
         vuln.resolved_by_user_id = review.requested_by_user_id
     else:
+        # An accepted risk lapses (expire_accepted_risks); a false positive never does.
+        days = expires_in_days or settings.risk_acceptance_default_expiry_days
+        review.expires_at = now + timedelta(days=days)
         vuln.status = "accepted_risk"
         vuln.resolution_reason = None
         vuln.resolved_at = None
@@ -102,6 +108,7 @@ async def request_review(vuln: Vulnerability, kind: ReviewKind, comment: str, us
         comment = (comment or "").strip()
         if not comment:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A comment explaining why is required")
+    # A pending, rejected, revoked or expired review may be asked again; only a live exemption blocks it.
     if vuln.review and vuln.review.status == "accepted":
         raise HTTPException(status.HTTP_409_CONFLICT, "This finding is already exempted by an admin")
     if vuln.review and vuln.review.status == "pending" and vuln.review.kind != kind:
@@ -183,10 +190,26 @@ async def request_review(vuln: Vulnerability, kind: ReviewKind, comment: str, us
     return vuln
 
 
-async def decide(vuln: Vulnerability, accept: bool, comment: str | None, admin: User) -> Vulnerability:
+async def _is_only_active_admin(admin: User) -> bool:
+    admins = await User.find(User.role == "admin", User.is_active == True).to_list()  # noqa: E712
+    return {str(a.id) for a in admins} <= {str(admin.id)}
+
+
+async def decide(
+    vuln: Vulnerability,
+    accept: bool,
+    comment: str | None,
+    admin: User,
+    expires_in_days: int | None = None,
+) -> Vulnerability:
     review = vuln.review
     if review is None or review.status != "pending":
         raise HTTPException(status.HTTP_409_CONFLICT, "This review is not pending")
+    # Approving your own request defeats the point of review. The one exception is a workspace with a
+    # single active admin, who would otherwise be unable to approve anything; that path stays audited
+    # (`self_approved`). Rejecting your own request is always fine.
+    if accept and review.requested_by_user_id == str(admin.id) and not await _is_only_active_admin(admin):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot approve your own request")
     comment = (comment or "").strip()
     if not accept and not comment:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A comment is required to reject a request")
@@ -197,7 +220,7 @@ async def decide(vuln: Vulnerability, accept: bool, comment: str | None, admin: 
     review.reviewed_at = now
     review.review_comment = comment or None
     if accept:
-        _apply_acceptance(vuln, review, now)
+        _apply_acceptance(vuln, review, now, expires_in_days)
     vuln.updated_at = now
     await vuln.save()
 
@@ -212,7 +235,7 @@ async def decide(vuln: Vulnerability, accept: bool, comment: str | None, admin: 
             "kind": review.kind,
             "file": review.file_path,
             "comment": comment,
-            # Kept visible on purpose: an admin may approve their own request, and the trail says so.
+            # Only possible for the sole active admin (see above); the trail says so.
             "self_approved": accept and review.requested_by_user_id == str(admin.id),
         },
     )
@@ -235,6 +258,51 @@ async def decide(vuln: Vulnerability, accept: bool, comment: str | None, admin: 
     return vuln
 
 
+def _reopen(vuln: Vulnerability, now: datetime) -> None:
+    """Put an exempted finding back in the gate; shared by `revoke` and `expire_accepted_risks`."""
+    vuln.status = "open"
+    vuln.resolution_reason = None
+    vuln.resolution_comment = None
+    vuln.resolved_at = None
+    vuln.resolved_by_user_id = None
+    vuln.reopened_at = now
+    vuln.updated_at = now
+
+
+async def expire_accepted_risks() -> int:
+    """Lapse every accepted risk whose `expires_at` has passed: the review becomes `expired` (its
+    `reviewed_at` is kept, so an old risk acknowledgement stops counting), the finding reopens and the
+    requester is told. Returns how many lapsed. Idempotent: an expired row is no longer `accepted`."""
+    now = datetime.now(timezone.utc)
+    rows = await Vulnerability.find(
+        {"review.status": "accepted", "review.expires_at": {"$lte": now}}
+    ).to_list()
+    for vuln in rows:
+        review = vuln.review
+        review.status = "expired"
+        _reopen(vuln, now)
+        await vuln.save()
+        await audit_service.record(
+            "Finding Review Expired",
+            actor_type="system",
+            project_id=vuln.project_id,
+            target_type="vulnerability",
+            target_id=str(vuln.id),
+            metadata={"kind": review.kind, "file": review.file_path, "expired_at": review.expires_at.isoformat()},
+        )
+        await notification_service.notify(
+            "finding.review_decided",
+            project_id=vuln.project_id,
+            title="Your accepted risk expired",
+            body=f"{vuln.current_rule_name or vuln.current_rule_id} in {review.file_path} blocks CI again; "
+            f"request a new acceptance if the risk still stands.",
+            link=f"/projects/{vuln.project_id}/vulnerabilities/{vuln.id}",
+            severity="warning",
+            only_user_ids=[review.requested_by_user_id],
+        )
+    return len(rows)
+
+
 async def revoke(vuln: Vulnerability, comment: str, admin: User) -> Vulnerability:
     review = vuln.review
     if review is None or review.status != "accepted":
@@ -248,13 +316,7 @@ async def revoke(vuln: Vulnerability, comment: str, admin: User) -> Vulnerabilit
     review.reviewed_by_user_id = str(admin.id)
     review.reviewed_at = now
     review.review_comment = comment
-    vuln.status = "open"
-    vuln.resolution_reason = None
-    vuln.resolution_comment = None
-    vuln.resolved_at = None
-    vuln.resolved_by_user_id = None
-    vuln.reopened_at = now
-    vuln.updated_at = now
+    _reopen(vuln, now)
     await vuln.save()
 
     await audit_service.record(
@@ -283,6 +345,7 @@ async def revoke(vuln: Vulnerability, comment: str, admin: User) -> Vulnerabilit
 async def accepted_exemptions(project_id: str, repo_scope_key: str) -> list[dict[str, str]]:
     """Every accepted (fingerprint, file) in one project's repo scope -- never another project's or
     another repo's. The one query both report ingestion and the scanner create-scan response use."""
+    await expire_accepted_risks()
     rows = await Vulnerability.get_pymongo_collection().find(
         {"project_id": project_id, "repo_scope_key": repo_scope_key, "review.status": "accepted"},
         {"fingerprint": 1, "review.file_path": 1, "review.kind": 1},
@@ -348,6 +411,44 @@ async def migrate_risk_review_toggle() -> bool:
         {"_id": doc["_id"]},
         {"$set": {"risk_acceptance_review_required": bool(doc.get("finding_review_required", False))}},
     )
+    return True
+
+
+async def migrate_review_defaults_v2() -> bool:
+    """Startup migration: admin review became the default (on) for both kinds. A stored workspace that
+    predates that still has the old default (off) persisted, so flip each switch on -- unless the audit
+    log shows an admin explicitly set that switch to False, which is a choice and is kept. Never touches
+    Vulnerability rows. Idempotent via `review_defaults_v2_applied`; no stored singleton means the new
+    defaults apply on creation."""
+    coll = WorkspaceSettings.get_pymongo_collection()
+    doc = await coll.find_one({"review_defaults_v2_applied": {"$exists": False}})
+    if doc is None:
+        return False
+    before: dict[str, bool] = {}
+    after: dict[str, bool] = {}
+    for flag in ("finding_review_required", "risk_acceptance_review_required"):
+        before[flag] = bool(doc.get(flag, False))
+        chose_off = await AuditLog.get_pymongo_collection().find_one(
+            {"action": "Workspace Settings Updated", f"metadata.{flag}": False}
+        )
+        after[flag] = before[flag] if chose_off else True
+    await coll.update_one({"_id": doc["_id"]}, {"$set": {**after, "review_defaults_v2_applied": True}})
+    await audit_service.record(
+        "Workspace Settings Migrated",
+        actor_type="system",
+        target_type="workspace_settings",
+        metadata={"before": before, "after": after},
+    )
+    changed = [f for f in after if after[f] != before[f]]
+    if changed:
+        await notification_service.notify(
+            "finding.review_requested",
+            title="Admin review of finding exemptions is now on by default",
+            body="Review was switched on for: " + ", ".join(changed) + ". Accepted risks now expire after "
+            f"{settings.risk_acceptance_default_expiry_days} days. Change it under Workspace Settings.",
+            link="/admin/settings",
+            severity="info",
+        )
     return True
 
 

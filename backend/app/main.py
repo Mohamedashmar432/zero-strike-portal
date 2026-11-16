@@ -94,7 +94,12 @@ async def lifespan(app: FastAPI):
     # Same for accepted risks that were set by direct triage, and the new risk-review switch inherits the
     # old review switch's value so no upgrade loosens review. Both idempotent.
     await finding_review_service.migrate_risk_review_toggle()
+    await finding_review_service.migrate_review_defaults_v2()
     await finding_review_service.migrate_unreviewed_accepted_risks()
+    try:
+        await finding_review_service.expire_accepted_risks()
+    except Exception:
+        logger.warning("Accepted-risk expiry sweep failed on startup", exc_info=True)
     # The single workspace alert webhook becomes the "Admin alerts" webhook channel. Idempotent.
     try:
         await webhook_channel_service.migrate_legacy_webhook()

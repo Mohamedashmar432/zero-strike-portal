@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models.finding import LocationEmbedded
 from app.models.vulnerability import FindingReview
@@ -9,6 +9,8 @@ from app.models.vulnerability import FindingReview
 class FindingReviewDecision(BaseModel):
     decision: Literal["accept", "reject"]
     comment: str | None = None
+    # Accepted risks only: days until the acceptance lapses (default: settings.risk_acceptance_default_expiry_days).
+    expires_in_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class FindingReviewRevoke(BaseModel):
