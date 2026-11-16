@@ -19,12 +19,14 @@ input returns {"error": ...} so one bad tool call can't crash the loop.
 import difflib
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings
+from app.services.secret_redaction import _PATTERNS as _SECRET_PATTERNS
 from app.services.secret_redaction import redact
 
 
@@ -205,8 +207,61 @@ class _DiffArgs(BaseModel):
     patched_code: str
 
 
+# ---- Auto-Fix path boundary (docs/AUTOFIX_BATCH_PR.md "Auto-Fix path boundary") ---------------
+# Files a patch must never touch even when the model asks and even inside allowed_paths: CI/CD
+# definitions, build recipes, VCS plumbing, package-manager config, lockfiles and env files are the
+# places a prompt-injected "fix" would plant code that runs with the pipeline's privileges.
+_DENIED_DIRS = {".git", ".github", ".azure-pipelines", ".circleci"}
+_DENIED_NAMES = {
+    ".gitlab-ci.yml", "jenkinsfile", ".gitmodules", ".gitattributes", ".npmrc", ".pypirc", ".netrc",
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "pipfile.lock", "cargo.lock",
+    "go.sum", "composer.lock", "gemfile.lock",
+}
+_DENIED_PREFIXES = ("docker-compose", "azure-pipelines", ".env.")
+_DENIED_NAMES |= {"dockerfile", ".env", ".envrc"}
+
+
+def denied_path_reason(path: str) -> str | None:
+    """Why `path` is outside the Auto-Fix boundary, or None when it is allowed. Case-insensitive,
+    treats backslashes as separators, and rejects absolute paths and `..` segments. Symlink escapes
+    are caught separately against the real worktree (_resolve_in_workdir / apply's _apply_patch)."""
+    if not path or not path.strip() or "\x00" in path:
+        return "empty or invalid path"
+    p = path.strip().replace("\\", "/")
+    if p.startswith("/") or re.match(r"^[A-Za-z]:", p):
+        return "absolute paths are not allowed"
+    parts = [(s.rstrip(" .") or s).lower() for s in p.split("/") if s not in ("", ".")]
+    if ".." in parts:
+        return "path traversal ('..') is not allowed"
+    for seg in parts[:-1]:
+        if seg in _DENIED_DIRS:
+            return f"files under {seg}/ are never modified by Auto-Fix"
+    name = parts[-1] if parts else ""
+    if (
+        name in _DENIED_DIRS or name in _DENIED_NAMES or name.startswith(_DENIED_PREFIXES)
+        or name.endswith(".dockerfile") or re.match(r"dockerfile[.\-]", name)
+    ):
+        return f"{name} is a CI/build/dependency/secret file that Auto-Fix never modifies"
+    return None
+
+
+def is_denied_path(path: str) -> bool:
+    return denied_path_reason(path) is not None
+
+
+def dangerous_addition(original: str | None, patched: str | None) -> str | None:
+    """Reject a patch that ADDS a recognisable credential literal. Reuses secret_redaction's
+    high-precision patterns only; there is no cheap detector here for new network calls or
+    string-built shell commands, so those are deliberately not checked."""
+    before = set((original or "").splitlines())
+    for line in (patched or "").splitlines():
+        if line not in before and any(pat.search(line) for pat in _SECRET_PATTERNS):
+            return "the patch adds a secret-looking literal"
+    return None
+
+
 def _path_ok(path: str, ctx: ToolContext) -> bool:
-    if not path or path.startswith("/") or path.startswith("\\") or ".." in path.replace("\\", "/").split("/"):
+    if is_denied_path(path):
         return False
     return path in ctx.allowed_paths
 

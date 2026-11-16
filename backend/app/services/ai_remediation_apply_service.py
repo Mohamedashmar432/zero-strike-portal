@@ -36,6 +36,7 @@ from app.services import (
     project_repo_service,
     remediation_brief_service,
     remediation_settings_service,
+    remediation_tools,
     scan_engine_service,
 )
 from app.services import workdir_hygiene
@@ -85,7 +86,21 @@ async def _resolve_credential(repo: ProjectRepo, approver_user_id: str | None):
     return token, git_scheme, rest_scheme, "oauth"
 
 
+def _boundary_violation(file_path: str, original_code: str | None, patched_code: str | None) -> str | None:
+    """Independent of the agent layer: a stored proposal is re-checked against the path deny list."""
+    denied = remediation_tools.denied_path_reason(file_path)
+    if denied:
+        return f"Auto-Fix path boundary: {file_path!r} refused ({denied})."
+    danger = remediation_tools.dangerous_addition(original_code, patched_code)
+    if danger:
+        return f"Auto-Fix content boundary: {danger}."
+    return None
+
+
 def _apply_patch(workdir: str, file_path: str, original_code: str, patched_code: str) -> None:
+    violation = _boundary_violation(file_path, original_code, patched_code)
+    if violation:
+        raise _ManualReview(violation)
     root = Path(workdir).resolve()
     unresolved = root / file_path
     if unresolved.is_symlink():
@@ -232,6 +247,9 @@ async def _check_scope(workdir: str, items: list[_Item]) -> str | None:
     rc, changed_out, _err = await git_workspace.git(["diff", "--name-only"], workdir)
     changed = sorted(line.strip() for line in changed_out.splitlines() if line.strip())
     expected = sorted({it.proposal.file_path for it in items})
+    forbidden = [c for c in changed if remediation_tools.is_denied_path(c)]
+    if forbidden:
+        return f"The patches modified files outside the Auto-Fix path boundary: {forbidden}."
     if changed != expected:
         return f"The patches modified unexpected files: {changed or 'none'}."
     return None
@@ -337,6 +355,10 @@ async def _apply(job: RemediationJob, proposals: list[AIFixProposal]) -> None:
     for p in pending:
         if not (p.can_fix and p.original_code and p.patched_code and p.file_path):
             await _drop(p, None, "Proposal has no applicable patch.", job, left_out)
+            continue
+        violation = _boundary_violation(p.file_path, p.original_code, p.patched_code)
+        if violation:
+            await _drop(p, None, violation, job, left_out)
             continue
         finding = await Finding.get(p.finding_id)
         if finding is None or not finding.fingerprint:

@@ -134,6 +134,13 @@ def _finalize(parsed: SubmitFixProposalArgs, ctx: ToolContext) -> SubmitFixPropo
     can_fix=true proposal target an allowed path. Raises ValueError to trigger the repair path."""
     fc = ctx.finding_context
     parsed.finding_id = fc.get("finding_id", parsed.finding_id)
+    if parsed.can_fix:
+        denied = remediation_tools.denied_path_reason(parsed.file_path)
+        if denied:
+            raise ValueError(f"file_path {parsed.file_path!r} is denied: {denied}. Pick the finding's source file or set can_fix=false")
+        danger = remediation_tools.dangerous_addition(parsed.original_code, parsed.patched_code)
+        if danger:
+            raise ValueError(f"{danger}; remove it or set can_fix=false")
     if parsed.can_fix and parsed.file_path not in ctx.allowed_paths:
         raise ValueError(f"file_path {parsed.file_path!r} is outside the allowed scope {ctx.allowed_paths}")
     # The apply step replaces original_code by exact match, so check it against the real file now,

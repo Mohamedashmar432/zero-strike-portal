@@ -140,3 +140,31 @@ why on its card — without it the card reads "failed" and the batch outcome is 
 - **Cross-scan or cross-repo batching.** One PR cannot span two repositories anyway.
 - **Auto-batching every proposal on propose.** Batching at approve time keeps the human
   in control of what ships together, which is the whole point of the review step.
+
+## Auto-Fix path boundary
+
+An Auto-Fix patch may only touch the finding's own source file, and never one of the files below,
+even when the model asks for it and even when it sits inside `allowed_paths`. The list lives in one
+place, `remediation_tools.denied_path_reason()` / `is_denied_path()`, and is enforced twice:
+
+- Agent layer: `_path_ok` and `_finalize` reject a denied `file_path` with a message the model can
+  recover from.
+- Apply layer (`ai_remediation_apply_service._boundary_violation`): every stored proposal is
+  re-checked before the clone, again inside `_apply_patch`, and the final `git diff --name-only` is
+  checked in `_check_scope`. A denied proposal is dropped via `_drop` (audit row "AI Fix Marked
+  Manual Review", row in the PR summary table); a denied path in the final diff aborts the batch.
+
+Matching is case-insensitive, treats `\` as a separator, and applies at any depth:
+
+- CI/CD: `.github/`, `.gitlab-ci.yml`, `azure-pipelines*`, `.azure-pipelines/`, `Jenkinsfile`, `.circleci/`
+- Build: `Dockerfile*`, `*.dockerfile`, `docker-compose*`
+- VCS and package-manager config: `.git/`, `.gitmodules`, `.gitattributes`, `.npmrc`, `.pypirc`, `.netrc`
+- Lockfiles: `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Pipfile.lock`,
+  `Cargo.lock`, `go.sum`, `composer.lock`, `Gemfile.lock`
+- Environment files: `.env`, `.env.*`, `.envrc`
+- Any absolute path, drive-letter path, empty path or `..` segment; symlinks that resolve outside
+  the worktree are refused by `_resolve_in_workdir` and `_apply_patch`.
+
+Content check: a patch that adds a line matching one of `secret_redaction`'s high-precision secret
+patterns is refused. New network calls and string-built shell commands are not checked: there is no
+cheap detector for them and this change does not add an analyser.
