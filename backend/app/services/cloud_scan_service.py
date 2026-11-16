@@ -188,6 +188,25 @@ def _stderr_tail(err_f) -> str:
     return f" Last scanner output: {text}"
 
 
+# Environment a scanner/git child may inherit. An allowlist, not a denylist: the backend's own
+# environment holds MONGODB_URI, JWT_SECRET, OAUTH_ENCRYPTION_KEY and SMTP/AI credentials, and a
+# repository being scanned is untrusted input that must never run next to them. Names a child
+# genuinely needs (search path, temp dir, locale, proxy and CA settings, Windows basics for dev) only.
+_CHILD_ENV_ALLOW = frozenset(
+    {
+        "PATH", "HOME", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL", "TZ",
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO",
+    }
+)  # ponytail: file secrets (/run/secrets) stay readable by the same uid; real isolation is the ACA Job worker.
+
+
+def scrubbed_env() -> dict[str, str]:
+    """A fresh environment for scanner and git children carrying only _CHILD_ENV_ALLOW names."""
+    return {k: v for k, v in os.environ.items() if k in _CHILD_ENV_ALLOW}
+
+
 def _run_sync(cmd: list[str], timeout: int, env: dict | None = None) -> tuple[int, bytes, bytes]:
     # Popen with output to temp FILES rather than subprocess.run with pipes, on purpose.
     # subprocess.run(capture_output=True, timeout=...) reads through pipes, and its timeout
@@ -200,7 +219,7 @@ def _run_sync(cmd: list[str], timeout: int, env: dict | None = None) -> tuple[in
     # and Linux prod, unlike asyncio.create_subprocess_exec.
     try:
         with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
-            proc = subprocess.Popen(cmd, stdout=out_f, stderr=err_f, env=env)
+            proc = subprocess.Popen(cmd, stdout=out_f, stderr=err_f, env=env if env is not None else scrubbed_env())
             try:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -257,7 +276,7 @@ async def _clone(
             validate_branch_name(branch)
         except ValueError as exc:
             raise CloudScanError(str(exc))
-    env = os.environ.copy()
+    env = scrubbed_env()
     env["GIT_TERMINAL_PROMPT"] = "0"
     entries: list[tuple[str, str]] = []
     if repo_token:

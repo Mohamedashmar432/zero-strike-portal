@@ -28,6 +28,7 @@ from app.services import workdir_hygiene
 from app.services.cloud_scan_service import (  # single SSRF source of truth
     CloudScanError,
     git_hardening_entries,
+    scrubbed_env,
     validate_repo_url,
 )
 
@@ -59,7 +60,7 @@ def sanitize(message: str, token: str | None) -> str:
 def _token_env(
     token: str | None, auth_scheme: str, repo_url: str | None = None, pinned_ips: list[str] | None = None
 ) -> dict:
-    env = os.environ.copy()
+    env = scrubbed_env()
     env["GIT_TERMINAL_PROMPT"] = "0"
 
     # `credential.helper` is always neutralised, token or not. GIT_TERMINAL_PROMPT only suppresses
@@ -89,7 +90,9 @@ def _token_env(
 
 def _run_sync(cmd: list[str], timeout: int, env: dict | None, cwd: str | None) -> tuple[int, bytes, bytes]:
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env, cwd=cwd, check=False)
+        proc = subprocess.run(
+            cmd, capture_output=True, timeout=timeout, env=env if env is not None else scrubbed_env(), cwd=cwd, check=False
+        )
     except subprocess.TimeoutExpired:
         raise GitWorkspaceError(f"command timed out after {timeout}s: {cmd[0]}")
     except FileNotFoundError:
