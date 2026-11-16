@@ -35,6 +35,9 @@ class Project(Document):
     scan_enable_secrets: bool | None = None
     scan_enable_sca: bool | None = None
     scan_enable_framework_checks: bool | None = None
+    # Extra directory names/relative paths excluded from cloud scans. Add-only: unioned with the
+    # built-in defaults and the workspace list by effective_scan_exclude_dirs; empty = nothing extra.
+    scan_exclude_dirs: list[str] = []
     compliance_frameworks: list[str] | None = None
     compliance_audit_scope: Literal["latest", "history"] | None = None
     compliance_auto_audit_on_scan: bool | None = None

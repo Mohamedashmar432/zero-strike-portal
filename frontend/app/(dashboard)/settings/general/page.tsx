@@ -62,9 +62,11 @@ function WorkspaceDefaultsCard() {
   // adjust-state-during-render pattern as the Auto-Fix policy card.
   const [form, setForm] = useState<WorkspaceSettings | null>(null);
   const [syncedFrom, setSyncedFrom] = useState<WorkspaceSettings | null>(null);
+  const [dirsText, setDirsText] = useState("");
   if (data && data !== syncedFrom) {
     setSyncedFrom(data);
     setForm(data);
+    setDirsText(data.scan_exclude_dirs.join("\n"));
   }
 
   const save = useMutation({
@@ -73,6 +75,8 @@ function WorkspaceDefaultsCard() {
         scan_enable_secrets: body.scan_enable_secrets,
         scan_enable_sca: body.scan_enable_sca,
         scan_enable_framework_checks: body.scan_enable_framework_checks,
+        scan_exclude_dirs: dirsText.split(/[\n,]+/).map((d) => d.trim()).filter(Boolean),
+        redact_pii_in_stored_snippets: body.redact_pii_in_stored_snippets,
         compliance_frameworks: body.compliance_frameworks,
         compliance_audit_scope: body.compliance_audit_scope,
         compliance_audit_ai_narrative: body.compliance_audit_ai_narrative,
@@ -81,6 +85,7 @@ function WorkspaceDefaultsCard() {
         finding_review_required: body.finding_review_required,
         risk_acceptance_review_required: body.risk_acceptance_review_required,
         alert_emails_link_only: body.alert_emails_link_only,
+        mfa_required_for_admins: body.mfa_required_for_admins,
       }),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.settings.workspace(), updated);
@@ -133,6 +138,56 @@ function WorkspaceDefaultsCard() {
               </span>
             </label>
           ))}
+          <div className="space-y-2">
+            <Label htmlFor="ws-exclude-dirs">Excluded directories</Label>
+            <textarea
+              id="ws-exclude-dirs"
+              rows={3}
+              value={dirsText}
+              onChange={(e) => setDirsText(e.target.value)}
+              placeholder={"tests\nfixtures"}
+              className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm"
+            />
+            <p className="text-xs text-muted-foreground">
+              One per line or comma-separated: plain names or relative paths, no wildcards. Added
+              to the built-in defaults (node_modules, vendor, dist, build, .git, bin, obj, target)
+              for every project; a project can add more but never remove these. Common additions:
+              test, tests, fixtures, testdata, __snapshots__.
+            </p>
+          </div>
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4"
+              checked={form.redact_pii_in_stored_snippets}
+              onChange={(e) => setForm({ ...form, redact_pii_in_stored_snippets: e.target.checked })}
+            />
+            <span>
+              <span className="block text-sm font-medium">Redact PII in stored snippets</span>
+              <span className="block text-xs text-muted-foreground">
+                Masks emails, US SSNs, valid card numbers and formatted phone numbers in stored
+                evidence and raw reports of future scans. Pattern-based, not a guarantee.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4"
+              checked={form.mfa_required_for_admins}
+              onChange={(e) => setForm({ ...form, mfa_required_for_admins: e.target.checked })}
+            />
+            <span>
+              <span className="block text-sm font-medium">Ask admins to enable MFA</span>
+              <span className="block text-xs text-muted-foreground">
+                An admin without MFA is sent to the Security page after signing in. It does not block
+                sign-in, and it covers portal sign-in only.
+              </span>
+            </span>
+          </label>
+          <Button onClick={() => save.mutate(form)} disabled={save.isPending}>
+            {save.isPending ? "Saving…" : "Save defaults"}
+          </Button>
         </CardContent>
       </Card>
 

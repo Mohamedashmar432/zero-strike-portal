@@ -45,9 +45,12 @@ def _to_response(ws: WorkspaceSettings) -> WorkspaceSettingsResponse:
         finding_review_required=ws.finding_review_required,
         risk_acceptance_review_required=ws.risk_acceptance_review_required,
         alert_emails_link_only=ws.alert_emails_link_only,
+        mfa_required_for_admins=ws.mfa_required_for_admins,
         scan_enable_secrets=ws.scan_enable_secrets,
         scan_enable_sca=ws.scan_enable_sca,
         scan_enable_framework_checks=ws.scan_enable_framework_checks,
+        scan_exclude_dirs=ws.scan_exclude_dirs,
+        redact_pii_in_stored_snippets=ws.redact_pii_in_stored_snippets,
         compliance_frameworks=ws.compliance_frameworks,
         compliance_audit_scope=ws.compliance_audit_scope,
         compliance_audit_ai_narrative=ws.compliance_audit_ai_narrative,
@@ -73,7 +76,13 @@ async def update_workspace_settings(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "signup_requires_approval must be true or false"
         )
-    for flag in ("finding_review_required", "risk_acceptance_review_required", "alert_emails_link_only"):
+    for flag in (
+        "finding_review_required",
+        "risk_acceptance_review_required",
+        "alert_emails_link_only",
+        "mfa_required_for_admins",
+        "redact_pii_in_stored_snippets",
+    ):
         if flag in changed and changed[flag] is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{flag} must be true or false")
     if "signup_notify_admin_ids" in changed:
@@ -200,7 +209,11 @@ async def _policy_response(project: Project, *, can_manage: bool) -> ProjectPoli
     workspace_remediation = await workspace_settings_service.effective_remediation_policy(None)
     template = await workspace_settings_service.effective_report_template(project)
     alert_email = await workspace_settings_service.effective_alert_email_policy(project)
+    ws = await workspace_settings_service.get_workspace_settings()
     return ProjectPolicyResponse(
+        scan_exclude_dirs=project.scan_exclude_dirs,
+        effective_scan_exclude_dirs=await workspace_settings_service.effective_scan_exclude_dirs(project),
+        workspace_scan_exclude_dirs=ws.scan_exclude_dirs,
         alert_emails_link_only=project.alert_emails_link_only,
         effective_alert_emails_link_only=alert_email.link_only,
         scan_enable_secrets=project.scan_enable_secrets,

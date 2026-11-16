@@ -35,14 +35,17 @@ export function ProjectPolicyCard({ projectId }: { projectId: string }) {
 
   const [form, setForm] = useState<ProjectPolicy | null>(null);
   const [syncedFrom, setSyncedFrom] = useState<ProjectPolicy | null>(null);
+  const [dirsText, setDirsText] = useState("");
   if (data && data !== syncedFrom) {
     setSyncedFrom(data);
     setForm(data);
+    setDirsText(data.scan_exclude_dirs.join("\n"));
   }
 
   const save = useMutation({
     mutationFn: (body: ProjectPolicy) =>
       updateProjectPolicy(projectId, {
+        scan_exclude_dirs: dirsText.split(/[\n,]+/).map((d) => d.trim()).filter(Boolean),
         scan_enable_secrets: body.scan_enable_secrets,
         scan_enable_sca: body.scan_enable_sca,
         scan_enable_framework_checks: body.scan_enable_framework_checks,
@@ -117,6 +120,27 @@ export function ProjectPolicyCard({ projectId }: { projectId: string }) {
               </div>
             </div>
           ))}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="project-exclude-dirs">Excluded directories</Label>
+          <textarea
+            id="project-exclude-dirs"
+            rows={3}
+            value={dirsText}
+            onChange={(e) => setDirsText(e.target.value)}
+            placeholder={"tests\nfixtures"}
+            className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            One per line or comma-separated: plain names or relative paths, no wildcards. Cloud
+            scans skip them, so their contents are never analysed or stored. You can only add —
+            built-in defaults (node_modules, vendor, dist, build, .git, bin, obj, target)
+            {form.workspace_scan_exclude_dirs.length > 0
+              ? ` and the workspace list (${form.workspace_scan_exclude_dirs.join(", ")})`
+              : ""}{" "}
+            always apply. Common additions: test, tests, fixtures, testdata, __snapshots__.
+          </p>
         </div>
 
         <div className="space-y-3 border-t border-border/40 pt-4">

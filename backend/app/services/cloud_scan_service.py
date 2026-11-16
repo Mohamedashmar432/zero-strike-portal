@@ -368,7 +368,10 @@ async def _scan_and_ingest(scan: Scan, workdir: str) -> None:
         cmd.append("--enable-sca")
     if options.enable_framework_checks:
         cmd.append("--enable-framework-checks")
-    for d in _DEFAULT_EXCLUDE_DIRS:
+    # Built-in defaults first, then workspace + project additions (add-only; see
+    # effective_scan_exclude_dirs). Entries were validated at write time.
+    extra_dirs = await workspace_settings_service.effective_scan_exclude_dirs(project)
+    for d in dict.fromkeys([*_DEFAULT_EXCLUDE_DIRS, *extra_dirs]):
         cmd += ["--exclude-dir", d]
     # Custom rules from the active rule pack. Written inside the workdir (removed with it) and
     # excluded from the scan itself; the flag is only passed when there is something to load.

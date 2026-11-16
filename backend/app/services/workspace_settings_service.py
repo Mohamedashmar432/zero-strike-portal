@@ -111,6 +111,17 @@ async def effective_scan_options(project: Project | None) -> ScanOptions:
     )
 
 
+async def effective_scan_exclude_dirs(project: Project | None) -> list[str]:
+    """Extra directories to exclude from a cloud scan: workspace list plus project list.
+
+    A union, so add-only by construction: a project can add exclusions but can neither remove the
+    workspace's nor the built-in defaults (which the caller adds on top). Order-preserving, deduped.
+    """
+    ws = await get_workspace_settings()
+    merged = [*ws.scan_exclude_dirs, *(project.scan_exclude_dirs if project else [])]
+    return list(dict.fromkeys(merged))
+
+
 @dataclass(frozen=True)
 class CompliancePolicy:
     frameworks: list[str]

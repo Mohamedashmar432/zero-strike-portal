@@ -58,6 +58,10 @@ class WorkspaceSettings(Document):
     # it (Project.alert_emails_link_only). Resolved by workspace_settings_service.effective_alert_email_policy.
     alert_emails_link_only: bool = False
 
+    # Security: when True, an admin who has not enrolled in MFA is flagged `mfa_enrollment_required` on
+    # login and the UI sends them to enrol. It never blocks sign-in (default off, so nobody is locked out).
+    mfa_required_for_admins: bool = False
+
     # --- live dependency alerts (docs/LIVE_DEPENDENCY_ALERTS.md) ---------------
     # Alert a project when a newly published advisory affects a package in its dependency inventory.
     # Alerting policy, so admin-only; a project may only tighten the severity (Project.live_alert_min_severity).
@@ -74,6 +78,14 @@ class WorkspaceSettings(Document):
     scan_enable_secrets: bool = True
     scan_enable_sca: bool = True
     scan_enable_framework_checks: bool = True
+    # Workspace-wide extra exclusions for cloud scans (on top of the built-in defaults); a project
+    # adds its own, never removes these. See workspace_settings_service.effective_scan_exclude_dirs.
+    scan_exclude_dirs: list[str] = Field(default_factory=list)
+
+    # --- stored-data privacy ---------------------------------------------------
+    # Pattern-based PII redaction (email, SSN, Luhn-valid card, formatted phone) of evidence snippets
+    # and the stored raw report. Admin-only, no project twin. Not a guarantee.
+    redact_pii_in_stored_snippets: bool = False
 
     # --- compliance policy ---------------------------------------------------
     # Frameworks a project is assessed against by default; pre-selects the audit wizard.

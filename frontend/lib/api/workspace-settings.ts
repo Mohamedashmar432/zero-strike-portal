@@ -13,9 +13,15 @@ export interface WorkspaceSettings {
   risk_acceptance_review_required: boolean;
   /** Admin-only; a project may only tighten it. True: alert emails carry a portal link, never a PDF/CSV attachment. */
   alert_emails_link_only: boolean;
+  /** Admin-only, default off. True: an admin without MFA is sent to enrol (sign-in is not blocked). */
+  mfa_required_for_admins: boolean;
   scan_enable_secrets: boolean;
   scan_enable_sca: boolean;
   scan_enable_framework_checks: boolean;
+  /** Extra directories every cloud scan skips, on top of the built-in defaults. Projects can only add. */
+  scan_exclude_dirs: string[];
+  /** Admin-only, no project twin. Pattern-based PII redaction of stored snippets; not a guarantee. */
+  redact_pii_in_stored_snippets: boolean;
   compliance_frameworks: string[];
   compliance_audit_scope: ComplianceAuditScope;
   /** Spend-bearing, so admin-only: no project can switch the narrative pass on for itself. */
@@ -34,6 +40,8 @@ export type WorkspaceSettingsUpdate = Partial<
     | "scan_enable_secrets"
     | "scan_enable_sca"
     | "scan_enable_framework_checks"
+    | "scan_exclude_dirs"
+    | "redact_pii_in_stored_snippets"
     | "compliance_frameworks"
     | "compliance_audit_scope"
     | "compliance_audit_ai_narrative"
@@ -43,6 +51,7 @@ export type WorkspaceSettingsUpdate = Partial<
     | "finding_review_required"
     | "risk_acceptance_review_required"
     | "alert_emails_link_only"
+    | "mfa_required_for_admins"
     | "signup_notify_admin_ids"
   >
 >;
@@ -103,6 +112,11 @@ export interface ProjectPolicy {
   auto_fix_enabled: boolean | null;
   auto_fix_confidence_threshold: number | null;
   report_template: string | null;
+  /** This project's own extra exclusions (add-only). */
+  scan_exclude_dirs: string[];
+  /** Workspace + project additions in force; the built-in defaults are always on top. */
+  effective_scan_exclude_dirs: string[];
+  workspace_scan_exclude_dirs: string[];
 
   effective_scan_enable_secrets: boolean;
   effective_scan_enable_sca: boolean;
@@ -130,6 +144,7 @@ export type ProjectPolicyUpdate = Partial<{
   scan_enable_secrets: boolean | null;
   scan_enable_sca: boolean | null;
   scan_enable_framework_checks: boolean | null;
+  scan_exclude_dirs: string[] | null;
   compliance_frameworks: string[] | null;
   compliance_audit_scope: ComplianceAuditScope | null;
   compliance_auto_audit_on_scan: boolean | null;

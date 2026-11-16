@@ -1,3 +1,5 @@
+import re
+
 from pydantic import BaseModel, Field, field_validator
 
 from app.core import email_templates
@@ -21,15 +23,47 @@ def _validate_frameworks(v: list[str] | None) -> list[str] | None:
     return list(dict.fromkeys(v))  # dedupe, preserve order
 
 
+MAX_EXCLUDE_DIRS = 50
+MAX_EXCLUDE_DIR_LEN = 200
+# Simple names or relative paths only: letters, digits and . _ - plus / between segments. No glob
+# metacharacters, no spaces/quotes/backslashes, nothing that could be read as a flag or a path escape.
+_EXCLUDE_DIR_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)*$")
+
+
+def _validate_exclude_dirs(v: list[str] | None) -> list[str]:
+    """Normalise and validate scan exclusion entries; None (an explicit clear) becomes []."""
+    if v is None:
+        return []
+    cleaned = [d.strip().rstrip("/") if isinstance(d, str) else d for d in v]
+    cleaned = [d for d in cleaned if d != ""]
+    cleaned = list(dict.fromkeys(cleaned))
+    if len(cleaned) > MAX_EXCLUDE_DIRS:
+        raise ValueError(f"At most {MAX_EXCLUDE_DIRS} excluded directories")
+    for d in cleaned:
+        if len(d) > MAX_EXCLUDE_DIR_LEN:
+            raise ValueError(f"Excluded directory too long (max {MAX_EXCLUDE_DIR_LEN} characters)")
+        if ".." in d.split("/") or d.startswith(".."):
+            raise ValueError(f"'..' is not allowed: {d!r}")
+        if not _EXCLUDE_DIR_RE.fullmatch(d):
+            raise ValueError(
+                f"Invalid directory {d!r}: use plain names or relative paths "
+                "(letters, digits, . _ - and /), no absolute paths or wildcards"
+            )
+    return cleaned
+
+
 class WorkspaceSettingsResponse(BaseModel):
     default_report_template: str
     project_byok_enabled: bool
     finding_review_required: bool
     risk_acceptance_review_required: bool
     alert_emails_link_only: bool
+    mfa_required_for_admins: bool
     scan_enable_secrets: bool
     scan_enable_sca: bool
     scan_enable_framework_checks: bool
+    scan_exclude_dirs: list[str] = []
+    redact_pii_in_stored_snippets: bool = False
     compliance_frameworks: list[str]
     compliance_audit_scope: AuditScope
     compliance_audit_ai_narrative: bool
@@ -69,6 +103,9 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     scan_enable_secrets: bool | None = None
     scan_enable_sca: bool | None = None
     scan_enable_framework_checks: bool | None = None
+    scan_exclude_dirs: list[str] | None = None
+    # Privacy policy, admin-only, no project twin. Pattern-based; not a guarantee.
+    redact_pii_in_stored_snippets: bool | None = None
     compliance_frameworks: list[str] | None = None
     compliance_audit_scope: AuditScope | None = None
     # Spend-bearing, so it lives here (admin-only) and has no project twin.
@@ -83,10 +120,12 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     risk_acceptance_review_required: bool | None = None
     # Privacy policy, admin-only; a project may only tighten it via /projects/{id}/policy.
     alert_emails_link_only: bool | None = None
+    mfa_required_for_admins: bool | None = None
     # Checked against real active admins in the router (needs the database).
     signup_notify_admin_ids: list[str] | None = None
 
     _check_frameworks = field_validator("compliance_frameworks")(_validate_frameworks)
+    _check_exclude_dirs = field_validator("scan_exclude_dirs")(_validate_exclude_dirs)
 
 
 class ProjectPolicyResponse(BaseModel):
@@ -109,6 +148,11 @@ class ProjectPolicyResponse(BaseModel):
     auto_fix_confidence_threshold: float | None
     report_template: str | None
     alert_emails_link_only: bool | None = None
+    # This project's own extra exclusions (add-only), and the full extra list in force
+    # (workspace + project; the built-in defaults are always on top of both).
+    scan_exclude_dirs: list[str] = []
+    effective_scan_exclude_dirs: list[str] = []
+    workspace_scan_exclude_dirs: list[str] = []
 
     # resolved values, after workspace defaults and the tighten-only rule
     effective_scan_enable_secrets: bool
@@ -148,5 +192,7 @@ class ProjectPolicyUpdateRequest(BaseModel):
     auto_fix_enabled: bool | None = None
     auto_fix_confidence_threshold: float | None = Field(default=None, ge=0, le=100)
     alert_emails_link_only: bool | None = None
+    scan_exclude_dirs: list[str] | None = None
 
     _check_frameworks = field_validator("compliance_frameworks")(_validate_frameworks)
+    _check_exclude_dirs = field_validator("scan_exclude_dirs")(_validate_exclude_dirs)

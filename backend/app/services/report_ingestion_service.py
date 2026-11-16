@@ -27,6 +27,8 @@ from app.models.finding import (
 from app.models.project import Project
 from app.models.report import DiagnosticEmbedded, FrameworkRefEmbedded, Report, ScanStatsEmbedded
 from app.models.scan import Scan
+from app.services import workspace_settings_service
+from app.services.pii_redaction import redact_pii, redact_pii_json
 from app.services.secret_redaction import redact
 from app.schemas.report import (
     GoDiagnosticIn,
@@ -115,7 +117,14 @@ def _map_finding(
     f: GoFindingIn,
     project_repo_id: str | None = None,
     root_path: str | None = None,
+    redact_pii_snippets: bool = False,
 ) -> Finding:
+    def _snippet(s: str | None) -> str | None:
+        if not s:
+            return s
+        s = redact(s)
+        return redact_pii(s) if redact_pii_snippets else s
+
     severity = f.severity if f.severity in _SEVERITIES else None
     priority_score, priority_tier = compute_priority(severity, f.owasp, f.confidence)
     return Finding(
@@ -139,7 +148,7 @@ def _map_finding(
         evidence=[
             # SAST rules (e.g. hardcoded credential, CWE-798) echo the flagged source line, which
             # can hold a literal secret; stored findings reach every project member and exports.
-            EvidenceEmbedded(snippet=redact(e.snippet) if e.snippet else e.snippet,
+            EvidenceEmbedded(snippet=_snippet(e.snippet),
                              start_line=e.start_line, end_line=e.end_line)
             for e in f.evidence
         ],
@@ -371,8 +380,11 @@ async def ingest(scan: Scan, report: GoReportIn, raw_json: str) -> int:
     await Finding.find(Finding.scan_id == scan_id).delete()
     await Report.find(Report.scan_id == scan_id).delete()
 
+    # Workspace privacy flag (admin-only, default off): pattern-redact PII from what we persist.
+    pii = (await workspace_settings_service.get_workspace_settings()).redact_pii_in_stored_snippets
+
     findings = [
-        _map_finding(scan_id, project_id, f, scan.project_repo_id, report.root_path)
+        _map_finding(scan_id, project_id, f, scan.project_repo_id, report.root_path, pii)
         for f in [*report.findings, *(e.finding for e in report.accepted_exemptions)]
     ]
     n_suppressed = await _apply_suppression(scan, findings)
@@ -392,7 +404,10 @@ async def ingest(scan: Scan, report: GoReportIn, raw_json: str) -> int:
         duration_ms = None
     diagnostics = [_diagnostic(d) for d in report.diagnostics]
     raw_json = _without_inventory(raw_json, report)
-    stored_raw_json: str | None = raw_json
+    if pii:
+        # None = unparseable, so we cannot promise it was redacted: do not store it.
+        raw_json = redact_pii_json(raw_json) or ""
+    stored_raw_json: str | None = raw_json or None
     if len(raw_json.encode("utf-8", errors="replace")) > _MAX_RAW_JSON_BYTES:
         stored_raw_json = None
         diagnostics.append(
