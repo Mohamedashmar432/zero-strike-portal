@@ -36,6 +36,9 @@ export const adminLinks = [
   { href: "/admin/ai-analytics", label: "AI Analytics", icon: ChartColumn },
 ];
 
+/** The only admin-area page an Auditor can open. */
+export const auditorLinks = adminLinks.filter((l) => l.href === "/admin/audit-log");
+
 export const settingsLinks = [
   { href: "/settings/profile", label: "Profile", icon: User },
   { href: "/settings/security", label: "Security", icon: KeyRound },

@@ -57,6 +57,10 @@ export default function FindingReviewsPage() {
   const [action, setAction] = useState<Action | null>(null);
   const [comment, setComment] = useState("");
   const [expiresInDays, setExpiresInDays] = useState("90");
+  // Blank means "server default"; anything else must be a whole number of days in 1..365.
+  const expiryValid =
+    !expiresInDays.trim() ||
+    (Number.isInteger(Number(expiresInDays)) && Number(expiresInDays) >= 1 && Number(expiresInDays) <= 365);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: queryKeys.admin.findingReviews(filter),
@@ -319,8 +323,14 @@ export default function FindingReviewsPage() {
                     max={365}
                     value={expiresInDays}
                     onChange={(e) => setExpiresInDays(e.target.value)}
+                    aria-invalid={!expiryValid}
                     className="w-28"
                   />
+                  {!expiryValid && (
+                    <p role="alert" className="font-mono text-[11px] text-destructive">
+                      Enter a whole number of days from 1 to 365.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -347,14 +357,14 @@ export default function FindingReviewsPage() {
                 >
                   <X /> Reject
                 </Button>
-                <Button disabled={busy} onClick={() => {
+                <Button disabled={busy || !expiryValid} onClick={() => {
                     if (!target) return;
                     const days = Number(expiresInDays);
-                    const valid = Number.isInteger(days) && days >= 1 && days <= 365;
                     decide.mutate({
                       id: target.vulnerability_id,
                       accept: true,
-                      expiresInDays: target.review.kind === "accepted_risk" && valid ? days : undefined,
+                      expiresInDays:
+                        target.review.kind === "accepted_risk" && expiresInDays.trim() ? days : undefined,
                     });
                   }}>
                   <Check /> {decide.isPending ? "Saving…" : "Accept"}

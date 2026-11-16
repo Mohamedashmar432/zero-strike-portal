@@ -18,7 +18,7 @@ import { RequireRole } from "@/components/auth/require-role";
 import { ThinkShieldLogo } from "@/components/brand/logo";
 import { cn, getInitials } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
-import { adminLinks, mainLinks } from "./nav-links";
+import { adminLinks, auditorLinks, mainLinks } from "./nav-links";
 
 // Same rack-row language as the desktop rail: flush lime marker, mono label,
 // square corners. Three near-identical link blocks previously repeated this.
@@ -102,6 +102,16 @@ export function MobileNav() {
           <RequireRole role="admin">
             <div className="legend px-3 pb-1.5 pt-4 text-muted-foreground">Administration</div>
             {adminLinks.map((link) => (
+              <MobileNavItem
+                key={link.href}
+                {...link}
+                isActive={pathname?.startsWith(link.href) ?? false}
+              />
+            ))}
+          </RequireRole>
+          <RequireRole role="auditor">
+            <div className="legend px-3 pb-1.5 pt-4 text-muted-foreground">Audit</div>
+            {auditorLinks.map((link) => (
               <MobileNavItem
                 key={link.href}
                 {...link}

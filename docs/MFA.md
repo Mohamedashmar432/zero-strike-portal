@@ -22,7 +22,7 @@ Native time-based one-time-password MFA with single-use recovery codes. Code: `b
   constant time. Wrong code, bad token and unknown user all return the same 401.
 - **Disable** needs the password plus a code or recovery code. **Regenerate** needs a current TOTP code and
   invalidates the old set.
-- **Admin reset**: `POST /admin/users/{id}/mfa/reset` (admin only, not on yourself) clears MFA for a user who
+- **Admin reset**: `POST /admin/users/{id}/mfa/reset` (admin only, not on yourself: that returns 400) clears MFA for a user who
   lost their device. It does not end that user's existing sessions.
 - **Workspace policy**: `WorkspaceSettings.mfa_required_for_admins` (default off, admin-only). When on, an admin
   without MFA gets `mfa_enrollment_required: true` on login and `/auth/me`; the UI redirects to the Security

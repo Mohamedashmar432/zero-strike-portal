@@ -19,7 +19,7 @@ import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { ThinkShieldLogoIcon, ThinkShieldWordmark } from "@/components/brand/logo";
 import { cn, getInitials } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
-import { adminLinks, mainLinks } from "./nav-links";
+import { adminLinks, auditorLinks, mainLinks } from "./nav-links";
 
 /**
  * Nav item. Active state is a square-cut lime marker flush against the rail's
@@ -192,6 +192,20 @@ export function Sidebar({ pinned, onTogglePin }: { pinned: boolean; onTogglePin:
             Administration
           </div>
           {adminLinks.map((link) => (
+            <NavItem
+              key={link.href}
+              {...link}
+              labelClass={labelClass}
+              isActive={pathname?.startsWith(link.href) ?? false}
+            />
+          ))}
+        </RequireRole>
+
+        <RequireRole role="auditor">
+          <div className={groupLabelClass(false)}>
+            Audit
+          </div>
+          {auditorLinks.map((link) => (
             <NavItem
               key={link.href}
               {...link}

@@ -298,6 +298,23 @@ def test_legal_hold_blocks_purge_and_delete_unless_forced(client):
     assert row.metadata["force"] is True
 
 
+def test_legal_hold_is_reflected_in_project_get_and_list(client):
+    headers = _admin_headers(client, email="ret-hold3@zerostrike.dev")
+    pid = _seed_exportable(client, headers)
+
+    def seen():
+        got = client.get(f"/api/v1/projects/{pid}", headers=headers).json()["legal_hold"]
+        listed = client.get("/api/v1/projects", headers=headers).json()
+        items = listed["items"] if isinstance(listed, dict) else listed
+        return got, next(p["legal_hold"] for p in items if p["id"] == pid)
+
+    assert seen() == (False, False)
+    client.put(f"/api/v1/admin/projects/{pid}/legal-hold", json={"legal_hold": True}, headers=headers)
+    assert seen() == (True, True)
+    client.put(f"/api/v1/admin/projects/{pid}/legal-hold", json={"legal_hold": False}, headers=headers)
+    assert seen() == (False, False)
+
+
 def test_legal_hold_is_admin_only(client):
     from tests.test_auth_flow import register_and_login
 

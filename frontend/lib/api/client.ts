@@ -5,10 +5,17 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/v1";
 // FastAPI puts the reason under `detail`: a plain string for our HTTPExceptions, but an
 // array of {loc, msg, ...} objects for 422 validation errors. String()-ing the latter gives
 // "[object Object]", so pull out the msg(s) instead.
-function formatDetail(detail: unknown, status: number): string {
+export function formatDetail(detail: unknown, status: number): string {
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail)) {
-    const msgs = detail.map((e) => (e && typeof e === "object" && "msg" in e ? String((e as { msg: unknown }).msg) : String(e)));
+    const msgs = detail.map((e) => {
+      if (!(e && typeof e === "object" && "msg" in e)) return String(e);
+      const { msg, loc } = e as { msg: unknown; loc?: unknown };
+      // pydantic prefixes validator errors with "Value error, "; the field name is more useful.
+      const text = String(msg).replace(/^Value error, /, "");
+      const field = Array.isArray(loc) ? loc[loc.length - 1] : undefined;
+      return typeof field === "string" && field !== "body" ? `${field}: ${text}` : text;
+    });
     if (msgs.length) return msgs.join("; ");
   }
   return `Request failed (${status})`;
@@ -96,6 +103,13 @@ export async function tryRefresh(): Promise<boolean> {
   return refreshInFlight;
 }
 
+/** On /auth/mfa/* a 401 means a wrong code or password, not an expired access token. Refreshing
+ * and retrying would submit the bad code a second time, and the server counts each attempt toward
+ * the lockout, so one click cost two failures. */
+export function isRefreshable(path: string): boolean {
+  return !path.startsWith("/auth/mfa/");
+}
+
 /** A 401 from the API outside the /auth/* routes means the session is over (the refresh above
  * already failed): a wrong password on /auth/login is also a 401 and must stay on the form. */
 export function isSessionExpiry(path: string): boolean {
@@ -124,7 +138,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}, _retr
 
   const res = await fetchOrThrow(`${API_BASE_URL}${path}`, { ...options, headers });
 
-  if (res.status === 401 && !_retried && accessToken) {
+  if (res.status === 401 && !_retried && accessToken && isRefreshable(path)) {
     const refreshed = await tryRefresh();
     if (refreshed) return apiFetch<T>(path, options, true);
     clearTokens();

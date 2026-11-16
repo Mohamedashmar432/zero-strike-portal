@@ -2,6 +2,7 @@
 
 import { ShieldAlert } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { EmptyState } from "@/components/common/empty-state";
 import { Button } from "@/components/ui/button";
 import { useHasRole } from "@/lib/hooks/use-has-role";
@@ -14,7 +15,10 @@ import { useHasRole } from "@/lib/hooks/use-has-role";
  */
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const isAdmin = useHasRole("admin");
-  if (isAdmin) return <>{children}</>;
+  const isAuditor = useHasRole("auditor");
+  const pathname = usePathname();
+  // An Auditor's one read surface in the portal is the audit log; everything else here stays admin-only.
+  if (isAdmin || (isAuditor && pathname?.startsWith("/admin/audit-log"))) return <>{children}</>;
   return (
     <div className="space-y-4">
       <EmptyState

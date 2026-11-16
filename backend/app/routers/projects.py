@@ -82,6 +82,7 @@ def _to_project_response(
         last_scan_at=project.last_scan_at,
         report_template=project.report_template,
         cicd_fail_on=project.cicd_fail_on,
+        legal_hold=project.legal_hold,
         created_at=project.created_at,
         updated_at=project.updated_at,
         my_role=my_role,
