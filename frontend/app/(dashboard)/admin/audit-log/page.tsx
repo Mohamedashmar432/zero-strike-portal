@@ -23,6 +23,7 @@ import {
   type SystemLogLevel,
 } from "@/lib/api/audit-logs";
 import { queryKeys } from "@/lib/api/query-keys";
+import { useHasRole } from "@/lib/hooks/use-has-role";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_TAG: Record<AuditCategory, string> = {
@@ -76,6 +77,7 @@ function toRange(from: string, to: string): DateRange | string {
 }
 
 export default function AdminAuditLogPage() {
+  const isAuditor = useHasRole("auditor");
   const [view, setView] = useState<"audit" | "system">("audit");
   const [from, setFrom] = useState(() => localDay());
   const [to, setTo] = useState(() => localDay());
@@ -146,9 +148,12 @@ export default function AdminAuditLogPage() {
           <Button size="sm" variant={view === "audit" ? "secondary" : "ghost"} onClick={() => setView("audit")}>
             Audit trail
           </Button>
-          <Button size="sm" variant={view === "system" ? "secondary" : "ghost"} onClick={() => setView("system")}>
-            System logs
-          </Button>
+          {/* System logs stay admin-only (the endpoint 403s for an auditor), so do not offer the tab. */}
+          {!isAuditor && (
+            <Button size="sm" variant={view === "system" ? "secondary" : "ghost"} onClick={() => setView("system")}>
+              System logs
+            </Button>
+          )}
         </div>
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           From
