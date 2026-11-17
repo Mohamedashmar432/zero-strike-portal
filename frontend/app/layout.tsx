@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { Archivo, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { AppProviders } from "@/providers/app-providers";
 
@@ -16,17 +16,20 @@ import { AppProviders } from "@/providers/app-providers";
  * numbers all day; making mono the *display* face states what the tool is
  * instead of decorating it. Slashed zero via `ss01`/`zero` (see globals.css).
  */
-const archivo = Archivo({
+// Self-hosted (@fontsource-variable, latin subset) rather than next/font/google: that one downloads
+// from fonts.googleapis.com at build time, which the Azure DevOps image build cannot reach, so the
+// build failed with "next/font/google queries have exactly one entry".
+const archivo = localFont({
+  src: "../node_modules/@fontsource-variable/archivo/files/archivo-latin-wght-normal.woff2",
   variable: "--font-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: "100 900",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const jetbrainsMono = localFont({
+  src: "../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2",
   variable: "--font-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: "100 800",
   display: "swap",
 });
 
