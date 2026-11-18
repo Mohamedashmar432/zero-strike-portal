@@ -75,6 +75,9 @@ const PROVIDER_LABELS = Object.fromEntries(PROVIDERS.map((p) => [p.value, p.labe
 
 // Self-hosted providers need an endpoint; hosted ones ship a known default (mirrors the
 // .refine in ai-provider.schema.ts).
+// ponytail: only these are offered; others stay labelled so existing configs still render.
+const VISIBLE_PROVIDERS: AiProvider[] = ["anthropic", "openai"];
+
 const SELF_HOSTED_PROVIDERS: AiProvider[] = ["lmstudio", "custom"];
 
 const tokenFormatter = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -241,7 +244,7 @@ function AiProviderDialog({ target, onClose }: { target: DialogTarget | null; on
                   <SelectValue>{PROVIDER_LABELS[provider]}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {PROVIDERS.map((p) => (
+                  {PROVIDERS.filter((p) => VISIBLE_PROVIDERS.includes(p.value) || p.value === provider).map((p) => (
                     <SelectItem key={p.value} value={p.value}>
                       {p.label}
                     </SelectItem>
@@ -596,7 +599,7 @@ function AllowedProvidersPanel() {
         </p>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {AI_PROVIDERS.map((value) => (
+        {AI_PROVIDERS.filter((v) => VISIBLE_PROVIDERS.includes(v) || selected.includes(v)).map((value) => (
           <Button
             key={value}
             size="sm"

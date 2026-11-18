@@ -89,17 +89,6 @@ async function openDialog(triggerName: string) {
   return screen.findByRole("dialog");
 }
 
-// base-ui's Select needs a full pointer-event sequence (not just `click`) to actually commit
-// a selection under jsdom -- verified against components/ui/select.tsx.
-async function selectProviderOption(trigger: HTMLElement, optionName: string) {
-  fireEvent.pointerDown(trigger, { button: 0, pointerId: 1 });
-  fireEvent.click(trigger);
-  const option = await screen.findByRole("option", { name: optionName });
-  fireEvent.pointerDown(option, { button: 0, pointerId: 1 });
-  fireEvent.pointerUp(option, { button: 0, pointerId: 1 });
-  fireEvent.click(option);
-}
-
 describe("AiProviderSettingsPage", () => {
   afterEach(() => {
     vi.clearAllMocks();
@@ -198,21 +187,16 @@ describe("AiProviderSettingsPage", () => {
       expect(createAiProvider).not.toHaveBeenCalled();
     });
 
-    test("switching to a self-hosted provider and leaving base_url blank shows the base_url error", async () => {
+    test("the provider picker offers only Anthropic and OpenAI", async () => {
       mockUseHasRole.mockReturnValue(true);
       vi.mocked(listAiProviders).mockResolvedValue([makeProvider()]);
       renderWithClient(<AiProviderSettingsPage />);
       await screen.findByText("Prod Anthropic");
 
       const dialog = await openDialog("Add provider");
-      fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Local" } });
-      fireEvent.change(within(dialog).getByLabelText("Model name"), { target: { value: "local-model" } });
-      await selectProviderOption(within(dialog).getByRole("combobox"), "Custom");
-
-      fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
-
-      expect(await within(dialog).findByText("Base URL is required for this provider")).toBeDefined();
-      expect(createAiProvider).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole("combobox"));
+      const options = (await screen.findAllByRole("option")).map((o) => o.textContent);
+      expect(options).toEqual(["Anthropic", "OpenAI"]);
     });
 
     test("leaving api_key blank shows the required error and does not call createAiProvider", async () => {

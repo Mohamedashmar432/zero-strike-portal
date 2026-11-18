@@ -276,7 +276,9 @@ export function ProjectAiProviderCard({
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {PROVIDERS.map((p) => (
+                    {PROVIDERS.filter(
+                      (p) => p.value === "anthropic" || p.value === "openai" || p.value === form.provider
+                    ).map((p) => (
                       <SelectItem key={p.value} value={p.value}>
                         {p.label}
                       </SelectItem>
