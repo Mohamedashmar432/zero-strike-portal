@@ -76,6 +76,7 @@ from app.services import (
     compliance_queue_service,
     project_stats_service,
     scan_queue_service,
+    vulnerability_service,
     webhook_channel_service,
 )
 from app.services.oauth import OAuthProviderError
@@ -93,6 +94,8 @@ async def lifespan(app: FastAPI):
     await Scan.get_pymongo_collection().update_many({"scan_type": "local"}, {"$set": {"scan_type": "cicd"}})
     # False positives marked before admin review existed were never reviewed: back to blocking as
     # pending requests (docs/FINDING_REVIEW.md). Idempotent -- a migrated row carries a review.
+    # Vulnerability identity gained the file (same line in two files = two rows). Idempotent.
+    await vulnerability_service.migrate_file_key()
     await finding_review_service.migrate_unreviewed_false_positives()
     # Same for accepted risks that were set by direct triage, and the new risk-review switch inherits the
     # old review switch's value so no upgrade loosens review. Both idempotent.
