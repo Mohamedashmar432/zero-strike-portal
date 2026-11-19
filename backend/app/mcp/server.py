@@ -713,11 +713,8 @@ async def get_finding(id: str) -> dict[str, Any]:
         for e in out.get("evidence", []):
             if e.get("snippet"):
                 e["snippet"] = redact(e["snippet"])
-    vuln = (
-        await Vulnerability.find_one(Vulnerability.project_id == f.project_id, Vulnerability.fingerprint == f.fingerprint)
-        if f.fingerprint
-        else None
-    )
+    # The row ingest linked this finding to, not any row with the same fingerprint (other repo scopes).
+    vuln = await Vulnerability.get(f.vulnerability_id) if f.vulnerability_id else None
     out["triage"] = (
         {
             "vulnerability_id": str(vuln.id),

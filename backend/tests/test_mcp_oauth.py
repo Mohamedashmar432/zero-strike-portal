@@ -183,7 +183,7 @@ def _seed(project_id, kind="sast", evidence=None):
             metadata={"match": "hunter2hunter2"} if kind == "secret" else {},
         )
         await finding.insert()
-        await Vulnerability(
+        vuln = await Vulnerability(
             project_id=project_id,
             repo_scope_key="unlinked",
             fingerprint="fp-1",
@@ -198,6 +198,8 @@ def _seed(project_id, kind="sast", evidence=None):
             first_seen_at=now,
             last_seen_at=now,
         ).insert()
+        finding.vulnerability_id = str(vuln.id)  # what reconcile_scan does on ingest
+        await finding.save()
         return str(scan.id), str(finding.id)
 
     return _run(_do())
@@ -637,6 +639,29 @@ def test_tools_return_scans_findings_and_overview(client, owner):
     assert f["location"]["file"] == "src/app.py" and f["triage"]["status"] == "open"
     assert _call(client, token, "list_fix_proposals", scan_id=scan_id)["items"] == []
     assert _call(client, token, "list_compliance_audits", project_id=project["id"])["items"] == []
+
+
+def test_get_finding_triage_is_the_findings_own_repo_scope(client, owner):
+    """The same fingerprint in another repo scope (another connected repo, or the unlinked bucket) is a
+    separate Vulnerability. Handing that row's id to mark_false_positive exempts the wrong scope and the
+    finding keeps coming back on every scan -- what happened to a real project's 47 findings."""
+    headers, token = owner
+    project = _project(client, headers)
+
+    async def _other_scope():
+        now = datetime.now(timezone.utc)
+        return await Vulnerability(
+            project_id=project["id"], repo_scope_key="some-other-repo", fingerprint="fp-1",
+            current_severity="high", current_rule_id="R1", current_rule_name="Rule one", current_kind="sast",
+            current_message="Hardcoded thing", current_location=LocationEmbedded(file="src/app.py", start_line=3),
+            first_seen_at=now, last_seen_at=now,
+        ).insert()
+
+    stale = _run(_other_scope())  # inserted first, so a fingerprint-only find_one returns it
+    _, finding_id = _seed(project["id"])
+    own = _run(Vulnerability.find_one(Vulnerability.project_id == project["id"], Vulnerability.repo_scope_key == "unlinked"))
+    triage = _call(client, token, "get_finding", finding_id=finding_id)["triage"]
+    assert triage["vulnerability_id"] == str(own.id) != str(stale.id)
 
 
 def test_limits_default_and_cap(client, owner):

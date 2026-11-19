@@ -482,11 +482,9 @@ async def get_finding(finding_id: str) -> dict[str, Any]:
         for e in out.get("evidence", []):
             if e.get("snippet"):
                 e["snippet"] = redact(e["snippet"])
-    vuln = (
-        await Vulnerability.find_one(Vulnerability.project_id == f.project_id, Vulnerability.fingerprint == f.fingerprint)
-        if f.fingerprint
-        else None
-    )
+    # The row ingest linked this finding to. A fingerprint-only lookup could return the same
+    # fingerprint's row in another repo scope, and a review there never exempts this finding.
+    vuln = await Vulnerability.get(f.vulnerability_id) if f.vulnerability_id else None
     out["triage"] = (
         {"vulnerability_id": str(vuln.id), "status": vuln.status, "resolution_reason": vuln.resolution_reason}
         if vuln
