@@ -20,14 +20,34 @@ class AuthError(HTTPException):
         super().__init__(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
 
-def require_allowed_email_domain(email: str) -> None:
-    """422 unless the address is on `signup_allowed_email_domains` (empty list = any domain)."""
-    allowed = [d.lower() for d in settings.signup_allowed_email_domains]
-    if allowed and email.rsplit("@", 1)[-1].lower() not in allowed:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "Only " + " or ".join(f"@{d}" for d in allowed) + " email addresses are allowed",
-        )
+NOT_ALLOWED_DETAIL = "This email address is not allowed to register. Contact your portal administrator."
+
+
+def is_email_allowed(email: str, domains: list[str], emails: list[str]) -> bool:
+    """The signup allowlist rule. Both lists empty = open; otherwise the address's domain must be in
+    `domains` OR the full address in `emails` (so clearing the domains while emails are set never
+    opens the portal). Case-insensitive."""
+    domains = [d.lower() for d in domains]
+    emails = [e.lower() for e in emails]
+    if not domains and not emails:
+        return True
+    address = email.strip().lower()
+    return address.rsplit("@", 1)[-1] in domains or address in emails
+
+
+async def require_allowed_email(email: str) -> None:
+    """422 unless the address passes the admin-managed allowlist (falls back to the env default
+    domains until an admin sets them). Never reveals the allowlist."""
+    ws = await workspace_settings_service.get_workspace_settings()
+    domains = (
+        ws.signup_allowed_domains
+        if ws.signup_allowed_domains is not None
+        else settings.signup_allowed_email_domains
+    )
+    if is_email_allowed(email, domains, ws.signup_allowed_emails):
+        return
+    # Generic on purpose: the allowlist (domains and addresses) is visible to portal admins only.
+    raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, NOT_ALLOWED_DETAIL)
 
 
 class EmailAlreadyRegistered(Exception):
@@ -55,7 +75,7 @@ async def send_already_registered_notice(email: str) -> None:
 
 
 async def register(email: str, password: str, name: str, invite_token: str | None = None) -> User:
-    require_allowed_email_domain(email)
+    await require_allowed_email(email)
     if await User.find_one(User.email == email):
         # Hash anyway: skipping bcrypt here would make "exists" measurably faster than "new".
         await asyncio.to_thread(security.hash_password, password)

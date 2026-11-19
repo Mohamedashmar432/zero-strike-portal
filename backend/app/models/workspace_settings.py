@@ -123,6 +123,10 @@ class WorkspaceSettings(Document):
     signup_requires_approval: bool = False
     # Admins who receive the "new signup request" email. Empty = every active admin.
     signup_notify_admin_ids: list[str] = Field(default_factory=list)
+    # Who may register or be invited. None = never configured -> settings.signup_allowed_email_domains.
+    # Both empty = open; otherwise domain match OR exact address (auth_service.is_email_allowed).
+    signup_allowed_domains: list[str] | None = None
+    signup_allowed_emails: list[str] = Field(default_factory=list)
     # Admin overrides of the signup emails: {template_key: {"subject": ..., "body": ...}}.
     # A missing key means the built-in default (core.email_templates).
     email_templates: dict[str, dict[str, str]] = Field(default_factory=dict)

@@ -1,10 +1,13 @@
 import re
 
+from email_validator import EmailNotValidError, validate_email
 from pydantic import BaseModel, Field, field_validator
 
 from app.core import email_templates
 from app.core.compliance_catalog import SUPPORTED_FRAMEWORK_KEYS
 from app.models.workspace_settings import AuditScope
+
+_DOMAIN_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
 
 
 def _validate_frameworks(v: list[str] | None) -> list[str] | None:
@@ -73,6 +76,11 @@ class WorkspaceSettingsResponse(BaseModel):
     retention_report_raw_days: int | None = None
     signup_requires_approval: bool
     signup_notify_admin_ids: list[str]
+    # Effective list (the env default until an admin sets one).
+    # None for non-admins: the sign-up allowlist is visible to portal admins only.
+    signup_allowed_domains: list[str] | None = None
+    signup_allowed_domains_is_default: bool | None = None
+    signup_allowed_emails: list[str] | None = None
 
 
 class EmailTemplateOut(BaseModel):
@@ -128,6 +136,36 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     mfa_required_for_admins: bool | None = None
     # Checked against real active admins in the router (needs the database).
     signup_notify_admin_ids: list[str] | None = None
+    signup_allowed_domains: list[str] | None = Field(default=None, max_length=100)
+    signup_allowed_emails: list[str] | None = Field(default=None, max_length=500)
+
+    @field_validator("signup_allowed_domains")
+    @classmethod
+    def _check_domains(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return v
+        out = []
+        for raw in v:
+            d = raw.strip().lower().removeprefix("@")
+            if not _DOMAIN_RE.match(d):
+                raise ValueError(f"Invalid domain: {raw.strip()[:100]}")
+            out.append(d)
+        return list(dict.fromkeys(out))
+
+    @field_validator("signup_allowed_emails")
+    @classmethod
+    def _check_emails(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return v
+        out = []
+        for raw in v:
+            e = raw.strip().lower()
+            try:
+                validate_email(e, check_deliverability=False)
+            except EmailNotValidError:
+                raise ValueError(f"Invalid email address: {raw.strip()[:100]}") from None
+            out.append(e)
+        return list(dict.fromkeys(out))
 
     _check_frameworks = field_validator("compliance_frameworks")(_validate_frameworks)
     _check_exclude_dirs = field_validator("scan_exclude_dirs")(_validate_exclude_dirs)

@@ -365,6 +365,6 @@ def test_only_allowed_email_domains_can_register_or_be_invited(client, monkeypat
     invite = client.post(f"/api/v1/projects/{project['id']}/members",
                          json={"email": "x@thinkbirgde.in"}, headers=_headers(owner))
     assert invite.status_code == 422
-    assert "@thinkbridge.in" in invite.json()["detail"]
+    assert "thinkbridge" not in invite.json()["detail"]  # the allowlist is admin-only
     r = client.patch("/api/v1/users/me", json={"email": "mowner11@gmail.com"}, headers=_headers(owner))
     assert r.status_code == 422

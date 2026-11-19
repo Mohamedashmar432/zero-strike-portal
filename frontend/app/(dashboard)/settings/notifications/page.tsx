@@ -15,6 +15,7 @@ import {
   type NotificationPreferences,
 } from "@/lib/api/notifications";
 import { GlobalAlertsCard } from "@/components/alerts/alert-cards";
+import { SignupAllowlistCard } from "@/components/settings/signup-allowlist-card";
 import { SignupApprovalCard } from "@/components/settings/signup-approval-card";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth } from "@/providers/auth-provider";
@@ -160,6 +161,7 @@ export default function NotificationSettingsPage() {
       </Card>
 
       {user?.role === "admin" && <GlobalAlertsCard />}
+      {user?.role === "admin" && <SignupAllowlistCard />}
       {user?.role === "admin" && <SignupApprovalCard />}
     </div>
   );

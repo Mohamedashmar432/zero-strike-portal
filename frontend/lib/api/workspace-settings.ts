@@ -35,6 +35,11 @@ export interface WorkspaceSettings {
   signup_requires_approval: boolean;
   /** Admins who get the "new signup request" email. Empty = every active admin. */
   signup_notify_admin_ids: string[];
+  /** Effective list; the built-in default until an admin sets one. */
+  // null for non-admins: the sign-up allowlist is visible to portal admins only.
+  signup_allowed_domains: string[] | null;
+  signup_allowed_domains_is_default: boolean | null;
+  signup_allowed_emails: string[] | null;
 }
 
 /** Only the fields this surface owns — report template and BYOK are written by their own pages. */
@@ -59,6 +64,8 @@ export type WorkspaceSettingsUpdate = Partial<
     | "alert_emails_link_only"
     | "mfa_required_for_admins"
     | "signup_notify_admin_ids"
+    | "signup_allowed_domains"
+    | "signup_allowed_emails"
   >
 >;
 

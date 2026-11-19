@@ -38,7 +38,7 @@ router = APIRouter(prefix="/workspace-settings", tags=["workspace-settings"])
 project_router = APIRouter(tags=["workspace-settings"])
 
 
-def _to_response(ws: WorkspaceSettings) -> WorkspaceSettingsResponse:
+def _to_response(ws: WorkspaceSettings, *, is_admin: bool = True) -> WorkspaceSettingsResponse:
     return WorkspaceSettingsResponse(
         default_report_template=ws.default_report_template,
         project_byok_enabled=ws.project_byok_enabled,
@@ -60,13 +60,21 @@ def _to_response(ws: WorkspaceSettings) -> WorkspaceSettingsResponse:
         retention_report_raw_days=ws.retention_report_raw_days,
         signup_requires_approval=ws.signup_requires_approval,
         signup_notify_admin_ids=ws.signup_notify_admin_ids,
+        # The sign-up allowlist is admin-only; everyone else gets None (hidden), never a list.
+        signup_allowed_domains=(
+            (settings.signup_allowed_email_domains if ws.signup_allowed_domains is None else ws.signup_allowed_domains)
+            if is_admin
+            else None
+        ),
+        signup_allowed_domains_is_default=(ws.signup_allowed_domains is None) if is_admin else None,
+        signup_allowed_emails=ws.signup_allowed_emails if is_admin else None,
     )
 
 
 @router.get("", response_model=WorkspaceSettingsResponse)
 async def get_workspace_settings(user: User = Depends(get_current_user)):
     """Readable by any signed-in user — a project owner needs to see what they inherit."""
-    return _to_response(await workspace_settings_service.get_workspace_settings())
+    return _to_response(await workspace_settings_service.get_workspace_settings(), is_admin=user.role == "admin")
 
 
 @router.put("", response_model=WorkspaceSettingsResponse)
@@ -87,6 +95,8 @@ async def update_workspace_settings(
     ):
         if flag in changed and changed[flag] is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{flag} must be true or false")
+    if "signup_allowed_emails" in changed and changed["signup_allowed_emails"] is None:
+        changed["signup_allowed_emails"] = []
     if "signup_notify_admin_ids" in changed:
         if changed["signup_notify_admin_ids"] is None:
             changed["signup_notify_admin_ids"] = []

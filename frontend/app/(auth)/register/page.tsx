@@ -90,7 +90,7 @@ function RegisterForm() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="email">Email</Label>
-            <Input id="email" type="email" autoComplete="email" placeholder="you@thinkbridge.in" {...register("email")} />
+            <Input id="email" type="email" autoComplete="email" placeholder="you@company.com" {...register("email")} />
             {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
           </div>
           <div className="space-y-2">

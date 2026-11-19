@@ -382,7 +382,7 @@ async def get_runtime_config() -> dict[str, Any]:
         # cannot ride out in this dump; only whether one is set is reported.
         "workspace": ws.model_dump(
             mode="json",
-            exclude={"id", "revision_id", "email_templates", "signup_notify_admin_ids"}
+            exclude={"id", "revision_id", "email_templates", "signup_notify_admin_ids", "signup_allowed_emails"}
             | {f for f in type(ws).model_fields if f.endswith("_enc")},
         ),
         "workspace_secrets_set": {

@@ -264,7 +264,7 @@ async def invite_member(
 ):
     project = await project_service.get_project_or_404(project_id)
     await project_service.require_owner_or_admin(project_id, user)
-    auth_service.require_allowed_email_domain(payload.email)
+    await auth_service.require_allowed_email(payload.email)
 
     if await ProjectMember.find_one(
         ProjectMember.project_id == project_id, ProjectMember.invited_email == payload.email
