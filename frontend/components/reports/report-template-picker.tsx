@@ -30,7 +30,10 @@ export function ReportTemplatePicker({
     <div className="space-y-4">
       <Select value={value} onValueChange={(v) => v && onChange(v as ReportTemplateValue)}>
         <SelectTrigger size="sm" className="w-full sm:w-64">
-          <SelectValue />
+          {/* base-ui renders the raw value ("inherit") unless given the label. */}
+          <SelectValue>
+            {value === "inherit" ? "Inherit workspace default" : TEMPLATES.find((t) => t.id === value)?.label}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {allowInherit && <SelectItem value="inherit">Inherit workspace default</SelectItem>}
@@ -50,7 +53,9 @@ export function ReportTemplatePicker({
             </p>
             <p className="text-xs text-muted-foreground">{t.description}</p>
             <div className="h-64 w-full overflow-hidden rounded-lg border border-border bg-white">
+              {/* sandbox="": the preview is static HTML; it gets no scripts, forms or same-origin access. */}
               <iframe
+                sandbox=""
                 src={reportTemplatePreviewUrl(t.id)}
                 title={`${t.label} report preview`}
                 className="h-[600px] w-[250%] origin-top-left scale-[0.4]"

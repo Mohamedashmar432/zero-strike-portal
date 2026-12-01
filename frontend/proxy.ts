@@ -39,6 +39,8 @@ export function proxy(request: NextRequest) {
     "img-src 'self' blob: data:",
     "font-src 'self' data:",
     `connect-src 'self'${api ? ` ${api}` : ""}`,
+    // The report-template previews (Settings, Project) frame the API's sample-data preview page.
+    `frame-src 'self'${api ? ` ${api}` : ""}`,
     "form-action 'self'",
     "frame-ancestors 'none'",
     "base-uri 'self'",

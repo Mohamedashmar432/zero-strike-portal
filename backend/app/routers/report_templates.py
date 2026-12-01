@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Response
 
+from app.core.config import settings as app_settings
 from app.core.deps import require_admin
 from app.models.user import User
 from app.models.workspace_settings import ReportTemplate
@@ -30,4 +31,9 @@ async def preview_report_template(template: ReportTemplate):
     html = pdf_report_service.render_scan_report_html(
         scan, report, findings, template, project_name="Sample Project (sample data)"
     )
-    return Response(content=html, media_type="text/html")
+    # The one page the portal frames (the Settings/Project template previews). Fixed sample data, no
+    # user data, no auth -- so only the portal's own origins may frame it, and the page itself may load
+    # nothing but its inline styles. Setting a CSP here also stops the middleware adding X-Frame-Options.
+    ancestors = " ".join(app_settings.cors_origins) or "'none'"
+    csp = f"frame-ancestors {ancestors}; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    return Response(content=html, media_type="text/html", headers={"Content-Security-Policy": csp})

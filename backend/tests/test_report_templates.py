@@ -15,6 +15,21 @@ def test_preview_returns_html_for_both_templates(client):
         assert "SQL Injection" in r.text
 
 
+def test_preview_is_frameable_only_by_the_portal(client):
+    """The Settings/Project pickers show this page in an iframe; a blanket DENY blanked them in prod."""
+    from app.core.config import settings
+
+    r = client.get("/api/v1/report-templates/executive/preview")
+    csp = r.headers["content-security-policy"]
+    assert f"frame-ancestors {' '.join(settings.cors_origins)};" in csp
+    assert "default-src 'none'" in csp
+    assert "x-frame-options" not in r.headers
+    # Every other route keeps the blanket anti-framing headers.
+    other = client.get("/api/v1/report-templates/settings")
+    assert other.headers["x-frame-options"] == "DENY"
+    assert other.headers["content-security-policy"] == "frame-ancestors 'none'"
+
+
 def test_get_default_report_template_settings(client):
     r = client.get("/api/v1/report-templates/settings")
     assert r.status_code == 200

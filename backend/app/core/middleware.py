@@ -23,7 +23,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
+        # A route that sets its own CSP has decided its framing policy (frame-ancestors), so a blanket
+        # X-Frame-Options: DENY must not contradict it. Only the report-template preview does this.
+        own_csp = "content-security-policy" in response.headers
         for name, value in _SECURITY_HEADERS.items():
+            if own_csp and name == "X-Frame-Options":
+                continue
             response.headers.setdefault(name, value)
         return response
 
