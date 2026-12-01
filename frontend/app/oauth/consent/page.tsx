@@ -49,7 +49,7 @@ function ConsentForm() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">thinkShield MCP is disabled for now</CardTitle>
+          <CardTitle className="text-base">Temporary maintenance</CardTitle>
           <CardDescription className="text-[13px]">{error.message}</CardDescription>
         </CardHeader>
       </Card>
