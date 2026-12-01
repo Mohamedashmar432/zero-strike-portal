@@ -416,3 +416,26 @@ def test_report_filename_decodes_an_azure_devops_repo_name_instead_of_leaking_pe
     )
     report = Report(scan_id="s1", project_id="p1", stats=ScanStatsEmbedded(), json_uploaded_at=now)
     assert build_report_filename(scan, report, "Visitor Thinkbridge") == "visitor-thinkbridge-visitor-management-2026-10-21.pdf"
+
+
+@pytest.mark.parametrize("template", ["standard", "executive"])
+def test_scan_report_prints_each_findings_fingerprint(template):
+    """The fingerprint is what a reader pastes into the Vulnerabilities search to triage the finding."""
+    from datetime import datetime, timezone
+
+    from app.models.finding import Finding, LocationEmbedded
+    from app.models.report import Report, ScanStatsEmbedded
+    from app.models.scan import Scan
+    from app.services import pdf_report_service
+
+    now = datetime.now(timezone.utc)
+    scan = Scan(project_id="p1", scan_type="cloud", created_at=now, updated_at=now)
+    report = Report(
+        scan_id="s1", project_id="p1", stats=ScanStatsEmbedded(by_severity={"high": 1}), json_uploaded_at=now
+    )
+    finding = Finding(
+        scan_id="s1", project_id="p1", rule_id="R1", severity="high", kind="sast", message="m",
+        location=LocationEmbedded(file="a.py", start_line=3), fingerprint="fp0123456789abcdef",
+    )
+    html = pdf_report_service.render_scan_report_html(scan, report, [finding], template)
+    assert "Fingerprint: fp0123456789abcdef" in html

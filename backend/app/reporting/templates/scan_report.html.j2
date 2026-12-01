@@ -97,6 +97,7 @@
   {% if f.category %}Category: {{ f.category }}{% endif %}
 </div>
 <div class="finding-meta wrap">Location: {{ f.location.file }}{% if f.location.start_line %}:{{ f.location.start_line }}{% endif %}</div>
+{% if f.fingerprint %}<div class="finding-meta wrap">Fingerprint: {{ f.fingerprint }}</div>{% endif %}
 <div class="message">{{ f.message }}</div>
 
 {% if f.cwe or f.owasp %}

@@ -150,6 +150,15 @@ def _call(client, token, tool, **arguments):
     return result["structuredContent"] if result.get("structuredContent") else json.loads(result["content"][0]["text"])
 
 
+@pytest.fixture(autouse=True)
+def _user_mcp_on(client):
+    """These tests exercise the MCP itself, so the admin kill switch (off by default) is turned on;
+    tests/test_mcp_user_toggle.py covers the switch."""
+    from app.services import workspace_settings_service
+
+    _run(workspace_settings_service.update_workspace_settings(user_mcp_enabled=True))
+
+
 @pytest.fixture()
 def owner(client):
     headers = _user(client, "owner@zerostrike.dev")

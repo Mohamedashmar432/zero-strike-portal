@@ -21,6 +21,8 @@ export type Finding = {
   project_repo_id: string | null;
   finding_id: string | null;
   fingerprint: string | null;
+  /** The cross-scan Vulnerability this finding reconciled to; where its status is changed. */
+  vulnerability_id: string | null;
   rule_id: string | null;
   rule_name: string | null;
   category: string | null;

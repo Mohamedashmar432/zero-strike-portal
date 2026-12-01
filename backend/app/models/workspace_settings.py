@@ -58,6 +58,11 @@ class WorkspaceSettings(Document):
     # it (Project.alert_emails_link_only). Resolved by workspace_settings_service.effective_alert_email_policy.
     alert_emails_link_only: bool = False
 
+    # User MCP (/mcp/user, docs/USER_MCP_OAUTH.md) kill switch, admin-only. Off (the default): every
+    # non-admin is refused at consent and on each MCP request with a temporary-maintenance message;
+    # portal admins are never refused. Checked per request, so flipping it takes effect at once.
+    user_mcp_enabled: bool = False
+
     # Security: when True, an admin who has not enrolled in MFA is flagged `mfa_enrollment_required` on
     # login and the UI sends them to enrol. It never blocks sign-in (default off, so nobody is locked out).
     mfa_required_for_admins: bool = False

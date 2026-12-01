@@ -255,6 +255,9 @@ def test_require_member_is_default_deny_outside_a_request(client, world):
 def test_viewer_cannot_mark_false_positive_over_user_mcp(client):
     owner = _user(client, "mcp-ra-owner@zerostrike.dev")
     viewer = _user(client, "mcp-ra-viewer@zerostrike.dev")
+    from app.services import workspace_settings_service  # the user MCP kill switch is off by default
+
+    _run(workspace_settings_service.update_workspace_settings(user_mcp_enabled=True))
     project = _mcp_project(client, owner)
     _seed(project["id"])
     _invite(client, owner, project["id"], "mcp-ra-viewer@zerostrike.dev", role="viewer")

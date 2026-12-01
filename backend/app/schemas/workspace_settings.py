@@ -62,6 +62,7 @@ class WorkspaceSettingsResponse(BaseModel):
     risk_acceptance_review_required: bool
     alert_emails_link_only: bool
     mfa_required_for_admins: bool
+    user_mcp_enabled: bool = False
     scan_enable_secrets: bool
     scan_enable_sca: bool
     scan_enable_framework_checks: bool
@@ -134,6 +135,7 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     # Privacy policy, admin-only; a project may only tighten it via /projects/{id}/policy.
     alert_emails_link_only: bool | None = None
     mfa_required_for_admins: bool | None = None
+    user_mcp_enabled: bool | None = None
     # Checked against real active admins in the router (needs the database).
     signup_notify_admin_ids: list[str] | None = None
     signup_allowed_domains: list[str] | None = Field(default=None, max_length=100)

@@ -16,6 +16,11 @@ router = APIRouter(prefix="/oauth", tags=["oauth"])
 _GONE = "This authorization request has expired or was already used"
 
 
+async def _require_mcp_available(user: User) -> None:
+    if not await mcp_oauth_service.user_mcp_available(user):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, mcp_oauth_service.MCP_MAINTENANCE_MESSAGE)
+
+
 async def _client_name(client_id: str) -> str:
     doc = await OAuthClient.find_one(OAuthClient.client_id == client_id)
     return mcp_oauth_service.display_name(doc.info) if doc else "Unknown application"
@@ -32,6 +37,7 @@ def _audit_meta(req: OAuthAuthorizationRequest, name: str) -> dict:
 
 @router.get("/requests/{request_id}", response_model=ConsentRequestResponse)
 async def get_consent_request(request_id: str, user: User = Depends(get_current_user)):
+    await _require_mcp_available(user)
     req = await provider.pending_request(request_id)
     if not req:
         raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)
@@ -47,6 +53,7 @@ async def get_consent_request(request_id: str, user: User = Depends(get_current_
 
 @router.post("/requests/{request_id}/approve", response_model=ConsentDecisionResponse)
 async def approve_consent_request(request_id: str, user: User = Depends(get_current_user)):
+    await _require_mcp_available(user)
     result = await provider.approve(request_id, user)
     if not result:
         raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)

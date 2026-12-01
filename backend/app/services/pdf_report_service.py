@@ -246,6 +246,7 @@ def render_risk_acceptance_html(project_name: str, items: list, generated_at: da
             "severity": (i.severity or "-").lower(),
             "rule": _pdf_text(i.rule_name or i.rule_id or "-"),
             "file": _pdf_text(i.file_path),
+            "fingerprint": i.fingerprint,
             "requested_by": _pdf_text(i.requested_by_email or "-"),
             "requested_at": i.requested_at.strftime("%Y-%m-%d") if i.requested_at else "-",
             "accepted_by": _pdf_text(i.reviewed_by_email or "-"),

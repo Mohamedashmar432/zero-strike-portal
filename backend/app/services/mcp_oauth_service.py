@@ -40,6 +40,7 @@ from app.models.mcp_oauth import (
     OAuthToken as OAuthTokenDoc,
 )
 from app.models.user import User
+from app.services import workspace_settings_service
 
 SCOPE = "mcp:read"
 ACCESS_PREFIX = "tsoa_"
@@ -365,3 +366,17 @@ async def revoke_user_grant(user: User, grant_id: str) -> OAuthGrant | None:
         return None
     await revoke_grant(str(grant.id))
     return grant
+
+
+MCP_MAINTENANCE_MESSAGE = (
+    "thinkShield MCP is disabled for now: this module is under temporary maintenance. "
+    "Please try again later or contact your portal admin."
+)
+
+
+async def user_mcp_available(user) -> bool:
+    """Whether this user may use /mcp/user right now: admins always, everyone else only while the
+    admin switch (WorkspaceSettings.user_mcp_enabled) is on."""
+    if user.role == "admin":
+        return True
+    return (await workspace_settings_service.get_workspace_settings()).user_mcp_enabled

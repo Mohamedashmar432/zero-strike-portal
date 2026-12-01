@@ -28,11 +28,12 @@ function ConsentForm() {
     router.replace(`/login?next=${encodeURIComponent(here)}`);
   }, [user, isAuthenticating, isRestoringSession, requestId, router]);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: queryKeys.oauth.consentRequest(requestId ?? ""),
     queryFn: () => getConsentRequest(requestId as string),
     enabled: !!user && !!requestId,
-    retry: retryUnlessForbiddenOrMissing,
+    // 503 = an admin has switched the user MCP off: retrying cannot help.
+    retry: (n, err) => !(err instanceof ApiError && err.status === 503) && retryUnlessForbiddenOrMissing(n, err),
   });
 
   const decide = useMutation({
@@ -43,6 +44,17 @@ function ConsentForm() {
   });
 
   if (!user) return null;
+
+  if (error instanceof ApiError && error.status === 503) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">thinkShield MCP is disabled for now</CardTitle>
+          <CardDescription className="text-[13px]">{error.message}</CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
 
   if (!requestId || isError) {
     return (

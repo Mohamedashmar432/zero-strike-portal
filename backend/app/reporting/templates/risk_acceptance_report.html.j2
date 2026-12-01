@@ -38,7 +38,7 @@
   <tr>
     <td><span class="sev sev-{{ r.severity }}">{{ r.severity }}</span></td>
     <td class="wrap">{{ r.rule }}</td>
-    <td class="wrap">{{ r.file }}</td>
+    <td class="wrap">{{ r.file }}<br/><span style="font-size:7pt;color:#666;">FP {{ r.fingerprint }}</span></td>
     <td class="wrap">{{ r.requested_by }}<br/>{{ r.requested_at }}</td>
     <td class="wrap">{{ r.accepted_by }}<br/>{{ r.accepted_at }}{% if r.auto %}<br/>(auto-accepted){% endif %}</td>
     <td class="wrap">{{ r.comment }}</td>

@@ -115,6 +115,14 @@ class UserMcpAuthMiddleware:
                 )
             await self._refuse(scope, receive, send, 403, "access_denied", "Account is not active")
             return
+        # Admin kill switch: a maintenance 503, not a 401/403, so the client does not re-run OAuth.
+        if not await mcp_oauth_service.user_mcp_available(user):
+            await JSONResponse(
+                {"error": "temporarily_unavailable", "error_description": mcp_oauth_service.MCP_MAINTENANCE_MESSAGE},
+                status_code=503,
+                headers={"Retry-After": "3600"},
+            )(scope, receive, send)
+            return
         reset = current_user.set(UserPrincipal(user, token.client_id, token.claims["grant_id"]))
         try:
             await self.app(scope, receive, send)

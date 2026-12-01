@@ -21,8 +21,9 @@ vi.mock("sonner", () => ({
 }));
 
 // FindingItem now calls useRouter (for the "Generate Fix" deep-link); mount a stub router.
+const push = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }));
 
 function renderWithClient(ui: ReactNode) {
@@ -37,6 +38,7 @@ const baseFinding: Finding = {
   project_repo_id: null,
   finding_id: null,
   fingerprint: "abc123",
+  vulnerability_id: "vuln-1",
   rule_id: "rule-1",
   rule_name: "SQL Injection",
   category: "injection",
@@ -189,5 +191,38 @@ describe("FindingItem AI analysis", () => {
     expect(await screen.findByText("AI→")).toBeDefined();
     expect(screen.getAllByText("low").length).toBeGreaterThan(0);
     expect(screen.getByText(/user input never reaches the sink/i)).toBeDefined();
+  });
+});
+
+describe("FindingItem fingerprint and status", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test("shows the full fingerprint and opens the vulnerability's status dialog", () => {
+    renderWithClient(<FindingItem finding={baseFinding} expanded onToggle={() => {}} aiEnabled={false} />);
+    expect(screen.getByText("abc123")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /change status/i }));
+    expect(push).toHaveBeenCalledWith("/projects/project-1/vulnerabilities/vuln-1?status=change");
+  });
+
+  test("an unreconciled finding falls back to a fingerprint search", () => {
+    renderWithClient(
+      <FindingItem finding={{ ...baseFinding, vulnerability_id: null }} expanded onToggle={() => {}} aiEnabled={false} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /change status/i }));
+    expect(push).toHaveBeenCalledWith("/projects/project-1/vulnerabilities?q=abc123");
+  });
+
+  test("no fingerprint means no status to change", () => {
+    renderWithClient(
+      <FindingItem
+        finding={{ ...baseFinding, vulnerability_id: null, fingerprint: null }}
+        expanded
+        onToggle={() => {}}
+        aiEnabled={false}
+      />
+    );
+    expect(screen.getByRole("button", { name: /change status/i }).hasAttribute("disabled")).toBe(true);
   });
 });

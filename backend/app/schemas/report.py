@@ -214,6 +214,8 @@ class FindingResponse(BaseModel):
     project_repo_id: str | None
     finding_id: str | None
     fingerprint: str | None
+    # The cross-scan Vulnerability this finding reconciled to: where its status (false positive, etc.) is set.
+    vulnerability_id: str | None = None
     rule_id: str | None
     rule_name: str | None
     category: str | None

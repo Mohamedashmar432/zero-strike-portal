@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Download, Loader2, RefreshCw, Sparkles, Wand2 } from "lucide-react";
+import { ChevronRight, Download, ListChecks, Loader2, RefreshCw, Sparkles, Wand2 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { Fragment, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { ScanTypeBadge } from "@/components/scans/scan-type-badge";
 import { SeverityBadge } from "@/components/severity/severity-badge";
 import { ScanRegressionSection } from "@/components/vulnerabilities/scan-regression-section";
 import { CodeSnippet } from "@/components/findings/code-snippet";
+import { Fingerprint } from "@/components/findings/fingerprint";
 import { OwaspChart } from "@/components/common/owasp-chart";
 import { FilterBar } from "@/components/common/filter-bar";
 import { DataTableCard } from "@/components/common/data-table-card";
@@ -186,6 +187,13 @@ export function FindingItem({
   const queryClient = useQueryClient();
   const router = useRouter();
   const canAnalyze = aiEnabled && finding.fingerprint != null;
+  // Status lives on the cross-scan Vulnerability, so "Change status" opens its dialog there (same
+  // review rules as everywhere else). A finding not yet reconciled falls back to a fingerprint search.
+  const statusHref = finding.vulnerability_id
+    ? `/projects/${finding.project_id}/vulnerabilities/${finding.vulnerability_id}?status=change`
+    : finding.fingerprint
+      ? `/projects/${finding.project_id}/vulnerabilities?q=${encodeURIComponent(finding.fingerprint)}`
+      : null;
 
   // Kick off a single-finding fix job, then jump to the project's Auto-Fix tab (deep-linked to
   // this finding) where the diff is reviewed. Nothing is applied here — review happens there.
@@ -307,6 +315,11 @@ export function FindingItem({
                 <p className="mt-1 font-mono text-xs text-muted-foreground">{finding.cwe.join(", ")}</p>
               )}
               <p className="mt-1 text-sm">{finding.rationale || finding.message}</p>
+              {finding.fingerprint && (
+                <div className="mt-2 text-muted-foreground">
+                  <Fingerprint value={finding.fingerprint} />
+                </div>
+              )}
             </div>
             {finding.dependency && <DependencyDetails dep={finding.dependency} />}
             {finding.remediation && (
@@ -320,6 +333,20 @@ export function FindingItem({
               </div>
             )}
             <div className="flex flex-col gap-2 border-t border-border pt-4">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!statusHref}
+                title={
+                  statusHref
+                    ? "Mark as false positive, accept the risk or resolve it"
+                    : "This finding has no fingerprint, so it has no status to change."
+                }
+                onClick={() => statusHref && router.push(statusHref)}
+              >
+                <ListChecks />
+                Change status
+              </Button>
               {!hideTriggerButton && (
                 <Button
                   variant="outline"
@@ -644,8 +671,8 @@ export default function ScanDetailPage() {
     const items = findings?.items ?? [];
     if (!search) return items;
     const q = search.toLowerCase();
-    return items.filter(
-      (f) => f.message.toLowerCase().includes(q) || (f.rule_id ?? "").toLowerCase().includes(q)
+    return items.filter((f) =>
+      [f.message, f.rule_id, f.rule_name, f.location.file, f.fingerprint].some((v) => (v ?? "").toLowerCase().includes(q))
     );
   }, [findings, search]);
 
@@ -978,7 +1005,7 @@ export default function ScanDetailPage() {
           <FilterBar
             search={search}
             onSearchChange={setSearch}
-            searchPlaceholder="Search findings…"
+            searchPlaceholder="Search rule, file or fingerprint…"
             facets={[
               {
                 type: "select",
@@ -1106,7 +1133,7 @@ export default function ScanDetailPage() {
           )}
           <footer className="border-t border-border pt-6 text-center text-xs text-muted-foreground">
             thinkShield Security Platform Scan Engine
-            {report?.scanner_version || scan.scanner_version ? ` v${report?.scanner_version ?? scan.scanner_version}` : ""}
+            {report?.scanner_version || scan.scanner_version ? ` v${(report?.scanner_version ?? scan.scanner_version)!.replace(/^v/i, "")}` : ""}
             {scan.rule_pack_version != null
               ? ` · rule pack v${scan.rule_pack_version}${scan.custom_rules_ran ? " (custom rules ran)" : ""}`
               : ""}

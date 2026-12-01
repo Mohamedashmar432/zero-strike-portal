@@ -283,6 +283,12 @@
   html {
     @apply font-sans;
   }
+  /* Mono text is where unbroken values live (file paths, repo URLs, SHAs, fingerprints).
+     `anywhere` (unlike `break-word`) also lowers min-content, so a grid/flex cell can
+     shrink instead of spilling over its neighbour. `truncate`/`whitespace-nowrap` still win. */
+  .font-mono {
+    overflow-wrap: anywhere;
+  }
   /* Inner scroll areas (sidebar, menus, wide tables, dialogs) scroll with no visible bar; the page's
      own scrollbar on <html> is left alone. */
   :not(html) {

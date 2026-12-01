@@ -26,7 +26,7 @@ export function CodeSnippet({
               <tr key={i} className={cn(isHighlighted && "bg-severity-critical/15")}>
                 <td
                   className={cn(
-                    "w-px border-l-2 border-transparent px-3 py-0.5 text-right text-[#7d8590] select-none tabular-nums font-mono text-[11px]",
+                    "w-px border-l-2 border-transparent px-3 py-0.5 text-right whitespace-nowrap text-[#7d8590] select-none tabular-nums font-mono text-[11px]",
                     isHighlighted && "border-severity-critical text-severity-critical font-bold"
                   )}
                 >

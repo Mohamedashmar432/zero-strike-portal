@@ -15,6 +15,8 @@ export interface WorkspaceSettings {
   alert_emails_link_only: boolean;
   /** Admin-only, default off. True: an admin without MFA is sent to enrol (sign-in is not blocked). */
   mfa_required_for_admins: boolean;
+  /** Admin-only kill switch for the user MCP (/mcp/user). Off: non-admins get a maintenance message. */
+  user_mcp_enabled: boolean;
   scan_enable_secrets: boolean;
   scan_enable_sca: boolean;
   scan_enable_framework_checks: boolean;
@@ -63,6 +65,7 @@ export type WorkspaceSettingsUpdate = Partial<
     | "risk_acceptance_review_required"
     | "alert_emails_link_only"
     | "mfa_required_for_admins"
+    | "user_mcp_enabled"
     | "signup_notify_admin_ids"
     | "signup_allowed_domains"
     | "signup_allowed_emails"

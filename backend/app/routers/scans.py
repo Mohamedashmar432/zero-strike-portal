@@ -33,6 +33,7 @@ def _to_finding_response(f: Finding) -> FindingResponse:
         project_repo_id=f.project_repo_id,
         finding_id=f.finding_id,
         fingerprint=f.fingerprint,
+        vulnerability_id=f.vulnerability_id,
         rule_id=f.rule_id,
         rule_name=f.rule_name,
         category=f.category,

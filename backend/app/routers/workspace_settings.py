@@ -46,6 +46,7 @@ def _to_response(ws: WorkspaceSettings, *, is_admin: bool = True) -> WorkspaceSe
         risk_acceptance_review_required=ws.risk_acceptance_review_required,
         alert_emails_link_only=ws.alert_emails_link_only,
         mfa_required_for_admins=ws.mfa_required_for_admins,
+        user_mcp_enabled=ws.user_mcp_enabled,
         scan_enable_secrets=ws.scan_enable_secrets,
         scan_enable_sca=ws.scan_enable_sca,
         scan_enable_framework_checks=ws.scan_enable_framework_checks,
@@ -92,6 +93,7 @@ async def update_workspace_settings(
         "alert_emails_link_only",
         "mfa_required_for_admins",
         "redact_pii_in_stored_snippets",
+        "user_mcp_enabled",
     ):
         if flag in changed and changed[flag] is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{flag} must be true or false")

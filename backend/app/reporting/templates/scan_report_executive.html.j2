@@ -201,6 +201,7 @@ pre.code-block { background: #0d1b2a; color: #e2e8f0; font-family: Courier, mono
 {% if f.location.file %}
 <div class="finding-loc wrap">{{ f.location.file }}{% if f.location.start_line %}:{{ f.location.start_line }}{% endif %}</div>
 {% endif %}
+{% if f.fingerprint %}<div class="finding-loc wrap">Fingerprint: {{ f.fingerprint }}</div>{% endif %}
 <p class="finding-msg">{{ f.message }}</p>
 {% if f.dependency %}{% set d = f.dependency %}
 <table class="dep">

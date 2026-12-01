@@ -111,3 +111,13 @@ ids cannot be probed.
 
 Write tools, finer-grained scopes, per-project grants, and making admin diagnostics reachable over
 OAuth.
+
+
+## Admin kill switch (2026-12-01)
+
+`WorkspaceSettings.user_mcp_enabled`, default **off**, toggled by a portal admin on Settings > Integrations > MCP.
+While off, a non-admin is refused with HTTP 503 and a "temporarily disabled for maintenance" message at two points:
+the consent page (`GET`/`POST /api/v1/oauth/requests/...`) and every `/mcp/user` request (checked after the token
+and account checks, so an existing connection stops at once). It is a 503, not a 401/403, so a client does not
+restart the OAuth flow. Portal admins are never refused. Grants are paused, not revoked: switching it back on
+restores existing connections. Tests: `tests/test_mcp_user_toggle.py`.

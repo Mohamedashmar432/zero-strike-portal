@@ -434,6 +434,7 @@ _CSV_COLUMNS = [
     ("Rule ID", "rule_id"),
     ("Kind", "kind"),
     ("File", "file_path"),
+    ("Fingerprint", "fingerprint"),
     ("Requested by", "requested_by_email"),
     ("Requested at", "requested_at"),
     ("Accepted by", "reviewed_by_email"),
