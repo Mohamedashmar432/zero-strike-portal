@@ -21,7 +21,8 @@ class WorkspaceSettings(Document):
     (workspace_settings_service.effective_*), never re-derived at a call site.
     """
 
-    default_report_template: ReportTemplate = "standard"
+    # Only "executive" is offered now; "standard" stays in the Literal so older documents still load.
+    default_report_template: ReportTemplate = "executive"
 
     # "Project BYOK": when True, each project brings its own AI provider + key and is fully
     # isolated -- a project's key serves only that project and never falls back to the

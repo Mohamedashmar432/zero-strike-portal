@@ -157,7 +157,7 @@ def render_scan_report_html(
     scan: Scan,
     report: Report,
     findings: list[Finding],
-    template: ReportTemplate = "standard",
+    template: ReportTemplate = "executive",
     project_name: str | None = None,
 ) -> str:
     ordered = sorted(findings, key=_severity_sort_key)
@@ -198,7 +198,7 @@ async def render_scan_report_pdf(
     scan: Scan,
     report: Report,
     findings: list[Finding],
-    template: ReportTemplate = "standard",
+    template: ReportTemplate = "executive",
     project_name: str | None = None,
 ) -> bytes:
     html = render_scan_report_html(scan, report, findings, template, project_name)

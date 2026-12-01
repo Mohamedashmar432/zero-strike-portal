@@ -134,7 +134,7 @@ export function updateProject(
     name?: string;
     description?: string;
     is_archived?: boolean;
-    report_template?: "inherit" | "standard" | "executive";
+    report_template?: "inherit" | "executive";
     cicd_fail_on?: "none" | "critical" | "high";
   }
 ) {

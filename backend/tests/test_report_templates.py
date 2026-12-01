@@ -33,7 +33,22 @@ def test_preview_is_frameable_only_by_the_portal(client):
 def test_get_default_report_template_settings(client):
     r = client.get("/api/v1/report-templates/settings")
     assert r.status_code == 200
-    assert r.json()["default_report_template"] == "standard"
+    assert r.json()["default_report_template"] == "executive"
+
+
+def test_standard_template_can_no_longer_be_chosen(client):
+    admin_headers = _admin_headers(client, email="rt-admin2@zerostrike.dev")
+    r = client.put(
+        "/api/v1/report-templates/settings", json={"default_report_template": "standard"}, headers=admin_headers
+    )
+    assert r.status_code == 422
+
+    owner = register_and_login(client, email="rt-owner2@zerostrike.dev")
+    project = client.post("/api/v1/projects", json={"name": "rt-p"}, headers=_headers(owner)).json()
+    r = client.patch(
+        f"/api/v1/projects/{project['id']}", json={"report_template": "standard"}, headers=_headers(owner)
+    )
+    assert r.status_code == 422
 
 
 def test_only_admin_can_update_default_report_template(client):

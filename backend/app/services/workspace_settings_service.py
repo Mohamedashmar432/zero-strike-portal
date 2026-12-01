@@ -80,9 +80,10 @@ def _inherit(override, default):
 
 
 async def effective_report_template(project: Project) -> ReportTemplate:
-    if project.report_template is not None:
-        return project.report_template
-    return (await get_workspace_settings()).default_report_template
+    # Executive is the only report template offered (Standard was retired 2026-12-01). Stored
+    # "standard" values -- the workspace default and old project overrides -- are deliberately
+    # ignored rather than migrated, so no older setting can bring the plain layout back.
+    return "executive"
 
 
 @dataclass(frozen=True)

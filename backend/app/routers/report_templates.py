@@ -13,8 +13,9 @@ router = APIRouter(prefix="/report-templates", tags=["report-templates"])
 
 @router.get("/settings", response_model=ReportTemplateSettingsResponse)
 async def get_report_template_settings():
-    settings = await report_template_service.get_workspace_settings()
-    return ReportTemplateSettingsResponse(default_report_template=settings.default_report_template)
+    # Executive is the only template (see workspace_settings_service.effective_report_template); a
+    # stored "standard" from before it was retired is not echoed back.
+    return ReportTemplateSettingsResponse(default_report_template="executive")
 
 
 @router.put("/settings", response_model=ReportTemplateSettingsResponse)

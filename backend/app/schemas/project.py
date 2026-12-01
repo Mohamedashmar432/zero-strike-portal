@@ -18,7 +18,8 @@ class ProjectUpdateRequest(BaseModel):
     is_archived: bool | None = None
     # "inherit" clears the override (stored as None); None here means "not provided in
     # this patch", distinguishing "don't touch" from "explicitly clear."
-    report_template: Literal["inherit", "standard", "executive"] | None = None
+    # Executive is the only template still offered; "standard" is refused (422).
+    report_template: Literal["inherit", "executive"] | None = None
     cicd_fail_on: Literal["none", "critical", "high"] | None = None
 
 

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 from app.models.workspace_settings import ReportTemplate
@@ -8,4 +10,5 @@ class ReportTemplateSettingsResponse(BaseModel):
 
 
 class ReportTemplateSettingsUpdateRequest(BaseModel):
-    default_report_template: ReportTemplate
+    # Executive is the only template still offered; "standard" is refused (422).
+    default_report_template: Literal["executive"]

@@ -14,7 +14,7 @@ import { ProjectAiProviderCard } from "@/components/projects/project-ai-provider
 import { ProjectAlertsCard } from "@/components/alerts/alert-cards";
 import { ProjectAiBudgetCard } from "@/components/projects/project-ai-budget-card";
 import { ProjectPolicyCard } from "@/components/projects/project-policy-card";
-import { ReportTemplatePicker, type ReportTemplateValue } from "@/components/reports/report-template-picker";
+import { ReportTemplatePreview } from "@/components/reports/report-template-picker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -71,15 +71,6 @@ export function ProjectSettingsTab({ projectId }: { projectId: string }) {
       toast.success("Project updated");
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to update project"),
-  });
-
-  const updateTemplate = useMutation({
-    mutationFn: (template: ReportTemplateValue) => updateProject(projectId, { report_template: template }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(projectId) });
-      toast.success("Report template updated");
-    },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to update report template"),
   });
 
   const updateGate = useMutation({
@@ -208,11 +199,7 @@ export function ProjectSettingsTab({ projectId }: { projectId: string }) {
           <CardTitle className="text-sm font-normal text-muted-foreground">Report Template</CardTitle>
         </CardHeader>
         <CardContent>
-          <ReportTemplatePicker
-            value={(project.report_template ?? "inherit") as ReportTemplateValue}
-            onChange={(v) => updateTemplate.mutate(v)}
-            allowInherit
-          />
+          <ReportTemplatePreview />
         </CardContent>
       </Card>
       )}

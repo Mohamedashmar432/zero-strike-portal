@@ -13,7 +13,7 @@ vi.mock("@/lib/api/projects", () => ({
 }));
 vi.mock("@/components/projects/project-ai-provider-card", () => ({ ProjectAiProviderCard: () => null }));
 vi.mock("@/components/projects/project-policy-card", () => ({ ProjectPolicyCard: () => null }));
-vi.mock("@/components/reports/report-template-picker", () => ({ ReportTemplatePicker: () => null }));
+vi.mock("@/components/reports/report-template-picker", () => ({ ReportTemplatePreview: () => null }));
 
 function setup(project: Record<string, unknown>) {
   vi.mocked(getProject).mockResolvedValue({ id: "p1", name: "Demo", description: "", ...project } as never);
