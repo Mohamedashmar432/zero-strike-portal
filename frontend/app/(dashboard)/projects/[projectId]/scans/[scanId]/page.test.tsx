@@ -9,6 +9,7 @@ import {
   type FindingInsight,
 } from "@/lib/api/ai";
 import type { Finding } from "@/lib/api/findings";
+import { findingToText } from "@/components/findings/finding-text";
 import { FindingItem } from "./page";
 
 vi.mock("@/lib/api/ai", () => ({
@@ -194,35 +195,47 @@ describe("FindingItem AI analysis", () => {
   });
 });
 
-describe("FindingItem fingerprint and status", () => {
+describe("FindingItem fingerprint and copy", () => {
   afterEach(() => {
     vi.clearAllMocks();
   });
 
-  test("shows the full fingerprint and opens the vulnerability's status dialog", () => {
+  test("shows the full fingerprint and has no status button (status lives on the Vulnerability page)", () => {
     renderWithClient(<FindingItem finding={baseFinding} expanded onToggle={() => {}} aiEnabled={false} />);
     expect(screen.getByText("abc123")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /change status/i }));
-    expect(push).toHaveBeenCalledWith("/projects/project-1/vulnerabilities/vuln-1?status=change");
+    expect(screen.queryByRole("button", { name: /change status/i })).toBeNull();
   });
 
-  test("an unreconciled finding falls back to a fingerprint search", () => {
-    renderWithClient(
-      <FindingItem finding={{ ...baseFinding, vulnerability_id: null }} expanded onToggle={() => {}} aiEnabled={false} />
-    );
-    fireEvent.click(screen.getByRole("button", { name: /change status/i }));
-    expect(push).toHaveBeenCalledWith("/projects/project-1/vulnerabilities?q=abc123");
-  });
-
-  test("no fingerprint means no status to change", () => {
+  test("Copy puts the finding on the clipboard as text", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
     renderWithClient(
       <FindingItem
-        finding={{ ...baseFinding, vulnerability_id: null, fingerprint: null }}
+        finding={{ ...baseFinding, cwe: ["CWE-89"], remediation: "Use parameterized queries." }}
         expanded
         onToggle={() => {}}
         aiEnabled={false}
       />
     );
-    expect(screen.getByRole("button", { name: /change status/i }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /^copy$/i }));
+    const text = writeText.mock.calls[0][0] as string;
+    expect(text).toContain("[HIGH] SQL Injection");
+    expect(text).toContain("Location: app.py:10");
+    expect(text).toContain("Fingerprint: abc123");
+    expect(text).toContain("CWE: CWE-89");
+    expect(text).toContain("Use parameterized queries.");
+  });
+});
+
+describe("findingToText", () => {
+  test("a secret finding copies only the masked value, never the code snippet", () => {
+    const text = findingToText({
+      ...baseFinding,
+      kind: "secret",
+      secret: { detector_id: "aws", entropy: null, redacted: "AKIA****" },
+      evidence: [{ snippet: "key = 'AKIAREALVALUE'", start_line: 3, end_line: 3 }],
+    });
+    expect(text).toContain("Secret: AKIA****");
+    expect(text).not.toContain("AKIAREALVALUE");
   });
 });

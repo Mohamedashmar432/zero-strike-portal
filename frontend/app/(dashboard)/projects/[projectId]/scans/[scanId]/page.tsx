@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Download, ListChecks, Loader2, RefreshCw, Sparkles, Wand2 } from "lucide-react";
+import { ChevronRight, Copy, Download, Loader2, RefreshCw, Sparkles, Wand2 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { Fragment, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -15,6 +15,7 @@ import { SeverityBadge } from "@/components/severity/severity-badge";
 import { ScanRegressionSection } from "@/components/vulnerabilities/scan-regression-section";
 import { CodeSnippet } from "@/components/findings/code-snippet";
 import { Fingerprint } from "@/components/findings/fingerprint";
+import { findingToText } from "@/components/findings/finding-text";
 import { OwaspChart } from "@/components/common/owasp-chart";
 import { FilterBar } from "@/components/common/filter-bar";
 import { DataTableCard } from "@/components/common/data-table-card";
@@ -187,13 +188,11 @@ export function FindingItem({
   const queryClient = useQueryClient();
   const router = useRouter();
   const canAnalyze = aiEnabled && finding.fingerprint != null;
-  // Status lives on the cross-scan Vulnerability, so "Change status" opens its dialog there (same
-  // review rules as everywhere else). A finding not yet reconciled falls back to a fingerprint search.
-  const statusHref = finding.vulnerability_id
-    ? `/projects/${finding.project_id}/vulnerabilities/${finding.vulnerability_id}?status=change`
-    : finding.fingerprint
-      ? `/projects/${finding.project_id}/vulnerabilities?q=${encodeURIComponent(finding.fingerprint)}`
-      : null;
+  const copyFinding = () =>
+    navigator.clipboard.writeText(findingToText(finding)).then(
+      () => toast.success("Finding copied"),
+      () => toast.error("Could not copy to the clipboard")
+    );
 
   // Kick off a single-finding fix job, then jump to the project's Auto-Fix tab (deep-linked to
   // this finding) where the diff is reviewed. Nothing is applied here — review happens there.
@@ -332,25 +331,16 @@ export function FindingItem({
                 </pre>
               </div>
             )}
-            <div className="flex flex-col gap-2 border-t border-border pt-4">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!statusHref}
-                title={
-                  statusHref
-                    ? "Mark as false positive, accept the risk or resolve it"
-                    : "This finding has no fingerprint, so it has no status to change."
-                }
-                onClick={() => statusHref && router.push(statusHref)}
-              >
-                <ListChecks />
-                Change status
+            {/* One compact row. Status is changed on the Vulnerability page, not here. */}
+            <div className="flex flex-wrap gap-1.5 border-t border-border pt-4">
+              <Button variant="outline" size="xs" title="Copy this finding as text" onClick={copyFinding}>
+                <Copy />
+                Copy
               </Button>
               {!hideTriggerButton && (
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="xs"
                   disabled={!canAnalyze || isAnalyzing}
                   title={hint}
                   onClick={() => trigger.mutate({ force: false })}
@@ -360,7 +350,7 @@ export function FindingItem({
                 </Button>
               )}
               <Button
-                size="sm"
+                size="xs"
                 disabled={!aiEnabled || autoFix.isPending}
                 title={!aiEnabled ? "Configure an AI provider in Settings → AI Provider to enable this." : undefined}
                 onClick={() => autoFix.mutate()}
