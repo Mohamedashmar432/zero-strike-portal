@@ -124,6 +124,9 @@ async def reap_stuck_scans() -> None:
         ),
         # The portal's failure, not the customer's: the scan does not cost them a monthly slot.
         extra_set={"quota_exempt": True},
+        # Only scans this worker runs. A CI/CD scan in "running" is the customer's pipeline, not a
+        # crashed worker: it used to get the OOM message above; expire_stale_cicd_scans handles it.
+        extra_filter={"scan_type": "cloud"},
     )
 
 

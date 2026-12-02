@@ -27,7 +27,9 @@ nobody could remove the row: only a whole project, or the admin data purge, dele
   has already told the project.
 - A late upload still works: ingestion completes the scan and clears the timeout message, so a slow
   pipeline is never lost. That is also why the timeout can be fairly short.
-- Cloud scans are untouched; their own reaper (`reap_stuck_scans`) already fails them.
+- Cloud scans are untouched; their own reaper (`reap_stuck_scans`) already fails them. That reaper is
+  now filtered to `scan_type="cloud"`: before, it also picked up every CI/CD scan left `running` for ~45
+  minutes and failed it with the cloud worker's "out of memory" message (found by the live E2E pass).
 
 ## Admin deletion
 

@@ -96,12 +96,16 @@ async def reap_stuck(
     crash_message: str,
     dead_letter_message: str,
     extra_set: dict | None = None,
+    extra_filter: dict | None = None,
 ) -> None:
     """Reclaim documents stuck in `running_status` past `stuck_after`: requeue if
     `retry_count + 1 < max_attempts`, otherwise mark `failed_status` (dead-letter).
-    `extra_set` is applied as attributes to every reclaimed document."""
+    `extra_set` is applied as attributes to every reclaimed document; `extra_filter` narrows
+    which documents this queue owns (the Scan collection also holds CI/CD scans it never runs)."""
     cutoff = datetime.now(timezone.utc) - stuck_after
-    stuck = await model.find(model.status == running_status, model.updated_at < cutoff).to_list()
+    stuck = await model.find(
+        model.status == running_status, model.updated_at < cutoff, *([extra_filter] if extra_filter else [])
+    ).to_list()
     for doc in stuck:
         now = datetime.now(timezone.utc)
         doc.updated_at = now

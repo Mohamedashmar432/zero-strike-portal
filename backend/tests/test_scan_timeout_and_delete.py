@@ -87,6 +87,23 @@ def test_timeout_covers_running_cicd_scans_but_never_cloud_scans(client):
     assert _run(Scan.get(cloud_id)).status == "queued"  # cloud scans have their own reaper
 
 
+def test_cloud_crash_reaper_leaves_a_running_cicd_scan_to_the_timeout(client):
+    """The reaper used to pick up every 'running' Scan, so a slow CI/CD pipeline was failed after ~45 min with
+    the cloud worker's out-of-memory message. Only the CI/CD timeout may fail it, with its own message."""
+    owner = register_and_login(client, email="to-owner4@zerostrike.dev")
+    project = _project(client, _h(owner))
+    token = _raw_key(client, _h(owner), project["id"])
+    sid = _create_scan(client, token, project["id"])["scan_id"]
+    client.put(f"/api/v1/scans/{sid}/status", json={"status": "running"}, headers=_scanner(token))
+    _run(_age(sid, settings.cicd_scan_timeout_minutes + 5))  # past both windows
+
+    _run(scan_queue_service.reap_stuck_scans())
+    assert _run(Scan.get(sid)).status == "running"
+    _run(scan_queue_service.expire_stale_cicd_scans())
+    scan = _run(Scan.get(sid))
+    assert scan.status == "failed" and scan.error_message == scan_queue_service.CICD_TIMEOUT_MESSAGE
+
+
 def test_timeout_can_be_disabled(client, monkeypatch):
     owner = register_and_login(client, email="to-owner3@zerostrike.dev")
     project = _project(client, _h(owner))
