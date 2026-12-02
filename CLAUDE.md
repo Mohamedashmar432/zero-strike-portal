@@ -93,6 +93,14 @@ longer auto-links pending invites by email either, for the same reason.
 - `cloud` scans are created by the portal (`routers/scans.py: create_scan`, status starts
   `queued`) and run server-side — the portal owns the whole clone+scan+ingest pipeline.
 
+**CI/CD timeout and admin scan delete** (`scan_queue_service.expire_stale_cicd_scans`, `scan_deletion_service`; see
+`docs/SCAN_TIMEOUT_AND_ADMIN_DELETE.md`): a `cicd` scan left `pending`/`running` with no update for
+`cicd_scan_timeout_minutes` (default 120) becomes `failed` with a "Timed out ... cancelled or failed before the upload
+step" message (system audit row); a late upload still completes it. `DELETE /scans/{id}` is portal-admin only, any
+status, 409 for a running cloud scan, an active Auto-Fix job or legal hold. It removes the scan's findings, report and
+scan-scoped AI artifacts but **repairs** vulnerabilities rather than cascading: repoint to the newest remaining
+finding, delete only one with no finding left and no review or comments.
+
 **Cloud scan pipeline** — no new infra (no Redis/Celery/RabbitMQ), just Mongo + asyncio:
 1. `scan_queue_service.py` — a Mongo-backed queue. `drain_queue()` atomically claims the
    oldest `queued` scan via `find_one_and_update` (safe across concurrent backend

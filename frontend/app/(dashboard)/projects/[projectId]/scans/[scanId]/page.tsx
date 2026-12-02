@@ -16,6 +16,7 @@ import { ScanRegressionSection } from "@/components/vulnerabilities/scan-regress
 import { CodeSnippet } from "@/components/findings/code-snippet";
 import { Fingerprint } from "@/components/findings/fingerprint";
 import { findingToText } from "@/components/findings/finding-text";
+import { DeleteScanButton } from "@/components/scans/delete-scan-button";
 import { OwaspChart } from "@/components/common/owasp-chart";
 import { FilterBar } from "@/components/common/filter-bar";
 import { DataTableCard } from "@/components/common/data-table-card";
@@ -801,6 +802,7 @@ export default function ScanDetailPage() {
               </Button>
             </>
           )}
+          <DeleteScanButton scan={scan} onDeleted={() => router.push(`/projects/${projectId}?tab=scans`)} />
         </div>
       </div>
 

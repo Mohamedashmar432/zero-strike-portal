@@ -90,6 +90,7 @@ import { ProjectAutoFixTab } from "@/components/projects/project-auto-fix-tab";
 import { ProjectSettingsTab } from "@/components/projects/project-settings-tab";
 import { ScanTypeBadge } from "@/components/scans/scan-type-badge";
 import { AiStatusBadge } from "@/components/scans/ai-status-badge";
+import { DeleteScanButton } from "@/components/scans/delete-scan-button";
 import { ScanStatusBadge } from "@/components/scans/scan-status-badge";
 import { projectRiskStatus, SeverityCountPills } from "@/components/severity/severity-count-pills";
 import { cn, getInitials, parseApiDate } from "@/lib/utils";
@@ -618,14 +619,17 @@ function ScansTab({ projectId }: { projectId: string }) {
                   <TableCell>{s.status === "completed" ? <SeverityCountPills counts={counts} /> : "—"}</TableCell>
                   <TableCell>{new Date(s.created_at).toLocaleString()}</TableCell>
                   <TableCell>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      nativeButton={false}
-                      render={<Link href={`/projects/${projectId}/scans/${s.id}`} />}
-                    >
-                      View
-                    </Button>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        nativeButton={false}
+                        render={<Link href={`/projects/${projectId}/scans/${s.id}`} />}
+                      >
+                        View
+                      </Button>
+                      <DeleteScanButton scan={s} iconOnly />
+                    </div>
                   </TableCell>
                 </TableRow>
               );

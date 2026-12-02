@@ -480,6 +480,8 @@ async def ingest(scan: Scan, report: GoReportIn, raw_json: str) -> int:
     scan.status = "completed"
     scan.completed_at = now
     scan.updated_at = now
+    # A late upload can complete a scan the CI/CD timeout had already failed; its message no longer applies.
+    scan.error_message = None
     # A completed scan has no current phase, and a leftover "ingesting" would read as one.
     # Only the failure paths keep `stage`, where it says where the pipeline stopped.
     scan.stage = None

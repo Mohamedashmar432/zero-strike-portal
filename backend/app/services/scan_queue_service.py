@@ -10,7 +10,7 @@ claim plus a periodic poll loop, both running in this same FastAPI process.
 """
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import structlog
 from cryptography.fernet import InvalidToken
@@ -20,7 +20,13 @@ from app.core.config import settings
 from app.core.job_queue import claim_next, drain_lock, reap_stuck
 from app.db.mongo import get_database
 from app.models.scan import Scan
-from app.services import cloud_scan_service, pipeline_alert_service, retention_service, workdir_hygiene
+from app.services import (
+    audit_service,
+    cloud_scan_service,
+    pipeline_alert_service,
+    retention_service,
+    workdir_hygiene,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -121,6 +127,46 @@ async def reap_stuck_scans() -> None:
     )
 
 
+CICD_TIMEOUT_MESSAGE = (
+    "Timed out: the pipeline never uploaded a report, so it was most likely cancelled or failed before "
+    "the upload step. Re-run the pipeline to scan again."
+)
+
+
+async def expire_stale_cicd_scans(now: datetime | None = None) -> int:
+    """Fail every CI/CD scan left pending/running with no update for `cicd_scan_timeout_minutes`.
+
+    The portal only learns a pipeline's outcome from the scanner itself, so one cancelled in CI (or
+    failing before its upload step) would otherwise stay pending forever. Each scan is claimed with a
+    conditional update on its status and updated_at, so an upload racing the timeout wins. Returns how many.
+    """
+    if settings.cicd_scan_timeout_minutes <= 0:
+        return 0
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=settings.cicd_scan_timeout_minutes)
+    col = Scan.get_pymongo_collection()
+    stale = {"scan_type": "cicd", "status": {"$in": ["pending", "running"]}, "updated_at": {"$lt": cutoff}}
+    expired = 0
+    for doc in await col.find(stale, {"_id": 1, "project_id": 1, "status": 1}).to_list(200):
+        claimed = await col.find_one_and_update(
+            {"_id": doc["_id"], **stale},
+            {"$set": {"status": "failed", "error_message": CICD_TIMEOUT_MESSAGE, "completed_at": now, "updated_at": now}},
+        )
+        if claimed is None:
+            continue
+        expired += 1
+        # System actor: no person failed it. The stalled alert has already told the project.
+        await audit_service.record(
+            "Scan Timed Out",
+            actor_type="system",
+            project_id=doc["project_id"],
+            target_type="scan",
+            target_id=str(doc["_id"]),
+            metadata={"previous_status": doc["status"], "timeout_minutes": settings.cicd_scan_timeout_minutes},
+        )
+    return expired
+
+
 def stale_workdir_age_seconds() -> int:
     """How old a clone workdir must be before the sweep may delete it: the longer of the scan and the
     remediation reap windows, i.e. past anything a live job could still be working on."""
@@ -159,6 +205,7 @@ async def poll_loop() -> None:
             continue  # every step below would only fail on the same outage
         try:
             await reap_stuck_scans()
+            await expire_stale_cicd_scans()
             await sweep_stale_workdirs()
             await drain_queue()
             await pipeline_alert_service.tick()

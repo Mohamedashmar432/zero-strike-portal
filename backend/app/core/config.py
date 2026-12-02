@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     # Mongo-backed cloud-scan queue (see scan_queue_service).
     queue_poll_interval_seconds: int = 5
     queue_stuck_multiplier: int = 3  # a "running" scan idle longer than this * scan_timeout_seconds is reaped
+    # A CI/CD scan still pending/running with no update for this long is marked failed (the pipeline was
+    # cancelled or died before uploading). A late upload still completes it. 0 disables.
+    cicd_scan_timeout_minutes: int = 120
 
     # AI analysis (see ai_job_queue_service / ai_analysis_service) — mirrors the cloud-scan queue's
     # Mongo-backed claim/reap pattern, just bounded by different concurrency/timeout knobs since an

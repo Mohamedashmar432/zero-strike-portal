@@ -1,6 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_admin
 from app.models.finding import NOT_SUPPRESSED, Finding
 from app.models.report import Report
 from app.models.scan import Scan
@@ -11,6 +11,7 @@ from app.schemas.report import FindingResponse, ReportResponse
 from app.schemas.scan import ScanCreateRequest, ScanCreateResponse, ScanResponse
 from app.services import (
     ai_analysis_service,
+    audit_service,
     connection_service,
     pdf_report_service,
     project_repo_service,
@@ -18,6 +19,7 @@ from app.services import (
     project_stats_service,
     repo_sync_service,
     report_template_service,
+    scan_deletion_service,
     scan_queue_service,
     scan_service,
 )
@@ -232,6 +234,21 @@ async def get_scan(scan_id: str, user: User = Depends(get_current_user)):
     # very findings they were counting.
     severity = await project_stats_service.get_severity_by_scan_ids([str(scan.id)])
     return _to_response(scan, ai_status.get(str(scan.id)), severity.get(str(scan.id)))
+
+
+@router.delete("/scans/{scan_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_scan(scan_id: str, user: User = Depends(require_admin)):
+    """Portal admins only: remove one scan in any state (a stuck pending CI/CD scan, a test run, ...)."""
+    scan = await scan_service.get_scan_or_404(scan_id)
+    counts = await scan_deletion_service.delete_scan(scan)
+    await audit_service.record(
+        "Scan Deleted",
+        actor_user_id=str(user.id),
+        project_id=scan.project_id,
+        target_type="scan",
+        target_id=scan_id,
+        metadata={"status": scan.status, "scan_type": scan.scan_type, "branch": scan.branch, **counts},
+    )
 
 
 @router.get("/scans/{scan_id}/report", response_model=ReportResponse)

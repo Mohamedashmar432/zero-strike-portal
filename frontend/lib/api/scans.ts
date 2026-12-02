@@ -112,3 +112,8 @@ export function createCloudScan(
 export function getScan(id: string) {
   return apiFetch<Scan>(`/scans/${id}`);
 }
+
+/** Portal admins only. Removes the scan with its findings and report (see backend scan_deletion_service). */
+export function deleteScan(id: string) {
+  return apiFetch<void>(`/scans/${id}`, { method: "DELETE" });
+}
