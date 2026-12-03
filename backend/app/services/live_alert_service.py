@@ -533,6 +533,9 @@ async def _deliver_all(run: _Run) -> None:
 
 async def _deliver(run: _Run, project: Project, rows: list[LiveDependencyAlert], message) -> None:
     project_id = str(project.id)
+    email_message = adv_core.build_alert_email(
+        project.name, rows, f"{settings.frontend_origin}{message.link}", run.now
+    )
     in_app = await notification_service.notify(
         "dependency.new_advisory",
         project_id=project_id,
@@ -541,10 +544,11 @@ async def _deliver(run: _Run, project: Project, rows: list[LiveDependencyAlert],
         link=message.link,
         severity=message.notif_severity,
         facts=message.facts,
+        email_message=email_message,
     )
     channels = await _count_channels(project_id)
     webhook, email = await alert_service.send_project_live_alert(
-        project, message.title, message.text, message.link, message.facts
+        project, message.title, message.text, message.link, message.facts, email_message=email_message
     )
     delivery = AlertDelivery(channels=channels, in_app=in_app, project_webhook=webhook, project_email=email)
     await LiveDependencyAlert.get_pymongo_collection().update_many(

@@ -232,3 +232,14 @@ def test_card_with_twenty_advisories_fits_the_budget():
 )
 def test_audit_action_names_are_not_misfiled_as_privilege(action, project_id, bucket):
     assert audit_service.classify(action, project_id) == bucket
+
+
+def test_alert_email_names_package_fix_and_absolute_link():
+    rows = [_row(summary="Prototype pollution in <merge>"), _row(1, fixed_versions=[], package="other-lib")]
+    subject, text, html = adv.build_alert_email("Example Project", rows, "https://portal.example/projects/p1", NOW)
+    assert subject == "[thinkShield] Example Project: 2 new dependency advisories (2 high)"
+    assert "example-widget 1.2.3 (npm)" in text and "Fix: Upgrade to 1.2.4" in text and "No fixed version yet" in text
+    assert "Used in: example/app · package-lock.json" in text
+    assert "https://portal.example/projects/p1" in text and 'href="https://portal.example/projects/p1"' in html
+    assert "&lt;merge&gt;" in html and "<merge>" not in html  # advisory text is escaped
+    assert "commit 0123456" in text

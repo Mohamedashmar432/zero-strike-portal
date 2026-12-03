@@ -397,3 +397,105 @@ def build_alert(project_name: str, project_id: str, rows: list, now: datetime) -
         link=f"/projects/{project_id}?tab=overview&src=alert",
         notif_severity="error" if hot else "warning",
     )
+
+
+_SEV_COLOR = {"critical": "#b42318", "high": "#c4320a", "medium": "#a15c07", "low": "#5c5c55"}
+
+
+def build_alert_email(project_name: str, rows: list, url: str, now: datetime) -> tuple[str, str, str]:
+    """(subject, text, html) for the live alert email: one row per advisory saying what is affected,
+    what to upgrade to and where it is used, then one button. `url` is absolute (an email has no origin).
+    Same rows and limits as `build_alert`; the advisory `details` prose is never included."""
+    from html import escape
+
+    from app.core.email_templates import BRAND, INK, MONO, MUTED, SIGNAL
+
+    message = build_alert(project_name, "", rows, now)
+    ordered = sorted(rows, key=lambda r: (-_RANK.get(r.severity, 0), -_utc(r.published_at).timestamp()))
+    shown = ordered[:_MAX_FACT_ADVISORIES]
+    more = len(ordered) - len(shown)
+    newest = max(_utc(r.published_at) for r in rows)
+    scanned = [
+        (_utc(loc.inventory_scanned_at), loc.git_commit)
+        for r in rows
+        for loc in r.locations
+        if loc.inventory_scanned_at is not None
+    ]
+    n = len(rows)
+    lead = (
+        f"{'A new advisory affects a dependency' if n == 1 else f'{n} new advisories affect dependencies'} "
+        f"used by {project_name}. "
+        f"{'It was' if n == 1 else 'They were'} published on OSV.dev {_ago(newest, now)} ({_when(newest)}); "
+        f"your code did not change, the {'advisory is' if n == 1 else 'advisories are'} new."
+    )
+    basis = ""
+    if scanned:
+        when, commit = max(scanned, key=lambda s: s[0])
+        basis = f"Based on the dependencies found by the scan of {when.day} {when:%b %Y}" + (
+            f" (commit {commit[:7]})." if commit else "."
+        )
+    todo = "Upgrade to the fixed version, then rescan the project so the issue is tracked as a finding."
+
+    def where(r) -> str:
+        labels = list(dict.fromkeys(loc.repo_label for loc in r.locations if loc.repo_label))
+        manifest = next((m for loc in r.locations for m in loc.manifests), None)
+        return " · ".join(p for p in [", ".join(labels[:2]) + (f" +{len(labels) - 2}" if len(labels) > 2 else ""), manifest] if p)
+
+    def action(r) -> str:
+        if r.malicious:
+            return f"Remove {r.package} {r.version}: malicious package"
+        return f"Upgrade to {r.fixed_versions[0]}" if r.fixed_versions else "No fixed version yet"
+
+    def summary(r) -> str:
+        s = " ".join((getattr(r, "summary", "") or "").split())
+        return s if len(s) <= _MAX_IMPACT else s[: _MAX_IMPACT - 3].rstrip() + "..."
+
+    # Plain-text part.
+    text = [lead, ""]
+    for r in shown:
+        sev = "MALICIOUS" if r.malicious else r.severity.upper() + (f" {r.cvss_score:.1f}" if r.cvss_score is not None else "")
+        text += [f"[{sev}] {r.package} {r.version} ({r.ecosystem})", f"  {r.advisory_id}: {summary(r)}" if summary(r) else f"  {r.advisory_id}"]
+        text += [f"  Fix: {action(r)}"] + ([f"  Used in: {where(r)}"] if where(r) else []) + [""]
+    if more:
+        text += [f"+{more} more advisories in the portal.", ""]
+    text += [f"What to do: {todo}"] + ([basis] if basis else []) + ["", f"Open {project_name} in thinkShield: {url}"]
+
+    # HTML part (inline styles only; email clients drop <style>).
+    cards = []
+    for r in shown:
+        color = "#b42318" if r.malicious else _SEV_COLOR.get(r.severity, MUTED)
+        sev = "MALICIOUS" if r.malicious else r.severity.upper() + (f" · {r.cvss_score:.1f}" if r.cvss_score is not None else "")
+        osv = f"https://osv.dev/vulnerability/{escape(r.advisory_id)}"
+        lines = [
+            f'<span style="display:inline-block;padding:2px 8px;border-radius:3px;background:{color};color:#fff;'
+            f'font-family:{MONO};font-size:11px;font-weight:700;letter-spacing:.04em">{escape(sev)}</span>'
+            f'&nbsp; <a href="{osv}" style="font-family:{MONO};font-size:12px;color:{BRAND}">{escape(r.advisory_id)}</a>',
+            f'<div style="margin-top:8px;font-family:{MONO};font-size:15px;font-weight:700;color:{INK}">'
+            f'{escape(r.package)} <span style="font-weight:400;color:{MUTED}">{escape(r.version)} · {escape(r.ecosystem)}</span></div>',
+        ]
+        if summary(r):
+            lines.append(f'<div style="margin-top:4px;font-size:14px;color:{INK}">{escape(summary(r))}</div>')
+        lines.append(
+            f'<div style="margin-top:8px;font-size:14px"><b style="color:{INK}">Fix:</b> '
+            f'<span style="color:{INK}">{escape(action(r))}</span></div>'
+        )
+        if where(r):
+            lines.append(f'<div style="margin-top:2px;font-size:13px;color:{MUTED}">Used in: {escape(where(r))}</div>')
+        cards.append(
+            '<tr><td style="padding:14px 16px;border:1px solid #dcdad1;border-left:3px solid '
+            f'{color};border-radius:3px;background:#ffffff">{"".join(lines)}</td></tr>'
+            '<tr><td style="height:10px;line-height:10px;font-size:0">&nbsp;</td></tr>'
+        )
+    safe_url = escape(url)
+    html = (
+        f'<p style="margin:0 0 20px">{escape(lead)}</p>'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{"".join(cards)}</table>'
+        + (f'<p style="margin:0 0 16px;font-size:13px;color:{MUTED}">+{more} more advisories in the portal.</p>' if more else "")
+        + f'<p style="margin:8px 0 6px"><b>What to do:</b> {escape(todo)}</p>'
+        + (f'<p style="margin:0 0 20px;font-size:13px;color:{MUTED}">{escape(basis)}</p>' if basis else "")
+        + '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 8px">'
+        f'<tr><td style="background:{SIGNAL};border-radius:3px"><a href="{safe_url}" style="display:inline-block;'
+        f'padding:12px 22px;font-family:{MONO};font-size:14px;font-weight:700;color:#131316;text-decoration:none">'
+        f"Review in thinkShield &rarr;</a></td></tr></table>"
+    )
+    return f"[thinkShield] {message.title}", "\n".join(text), html

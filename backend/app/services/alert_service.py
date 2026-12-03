@@ -201,7 +201,14 @@ async def _render_pdf(scan_id: str) -> tuple[str, bytes] | None:
 
 
 async def _safe_emails(
-    addresses: list[str], title: str, text: str, link: str | None, project_id: str, meta: dict, scan_id: str | None
+    addresses: list[str],
+    title: str,
+    text: str,
+    link: str | None,
+    project_id: str,
+    meta: dict,
+    scan_id: str | None,
+    message: tuple[str, str, str] | None = None,
 ) -> str:
     """Returns "sent" when at least one address was accepted, else "failed" (same rule as the audit row)."""
     link_only = False
@@ -221,10 +228,11 @@ async def _safe_emails(
             body += "\n\n(Link-only alert emails are on: no report is attached; open the link above to view it.)"
         elif scan_id and pdf is None:
             body += "\n\n(The PDF report could not be attached; open the link above to view it.)"
+        subject, plain, html = message or (f"[thinkShield] {title}", body, None)
         failed = 0
         for address in addresses:
             try:
-                email_service.send_email(address, f"[thinkShield] {title}", body, attachments=[pdf] if pdf else None)
+                email_service.send_email(address, subject, plain, html, attachments=[pdf] if pdf else None)
             except Exception:
                 failed += 1
                 logger.warning("alert email failed", exc_info=True)
@@ -265,7 +273,12 @@ async def send_project_alert(
 
 
 async def send_project_live_alert(
-    project: Project, title: str, text: str, link: str | None, facts: list[tuple[str, str]] | None = None
+    project: Project,
+    title: str,
+    text: str,
+    link: str | None,
+    facts: list[tuple[str, str]] | None = None,
+    email_message: tuple[str, str, str] | None = None,
 ) -> tuple[str, str]:
     """A live dependency alert on this project's own webhook and mailboxes. Returns (webhook, email)
     outcomes for the delivery record. Bypasses `alert_triggers` (there is no tick-box for it: switching
@@ -286,6 +299,10 @@ async def send_project_live_alert(
         if project.alert_email_enabled and project.alert_emails:
             if not settings.smtp_host:
                 email = "not_configured"
+            elif email_message:
+                email = await _safe_emails(
+                    list(project.alert_emails), title, "", None, project_id, meta, None, message=email_message
+                )
             else:
                 lines = "\n".join(f"{k}: {v}" for k, v in facts or [])
                 body = f"{text}\n\n{lines}" if lines else text
