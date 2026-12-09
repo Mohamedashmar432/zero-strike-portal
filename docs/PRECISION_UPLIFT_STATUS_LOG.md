@@ -1,0 +1,24 @@
+# Scanner precision uplift: status log
+
+Running log, newest entry last. Dates are absolute. Numbers refer to the 5-repo suite (NodeGoat, pygoat, WebGoat, vulpy, vulnerable-node) unless stated.
+
+## 2026-12-09: baseline recorded
+Baseline binary `zero-strike-bench\baseline-2026-12-09\zerostrike-baseline.exe` (scanner HEAD 47b288a). 1001 findings; corpus bench TP=681 FP=33 FN=0; Frame twin cases 12/33 hits; Frame real-app key 3/10. Detail: `SCANNER_PRECISION_BASELINE_2026-12-09.md` (its "corpus FP 0" line is wrong, FP was 33).
+
+## 2026-12-09: Phase 1 complete and tested
+WP1 to WP10 built by Sonnet builders from the Opus plan, tested by Haiku reviewers. Scanner repo branch `feat/precision-phase1`, uncommitted, `MatchSemanticsRevision` 13, binary `zero-strike-bench\phase1\zs-phase1-final.exe`. 1001 -> 240 findings, 0 added; corpus bench FP 33 -> 0; twin safe-side false alarms 28 -> 4; Haiku: 32 of 33 decidable removals were false positives, 98 of 115 kept samples true positives. Recall unchanged (3/10). Detail: `PHASE1_RESULTS_2026-12-09.md`. Notion ticket created (status Testing until committed).
+
+Not done in Phase 1: WP11 (ZS-PY-186, needs owner approval); Java Runtime.exec and JS exec rules still retired; twin gaps java-parseint-runtime-exec, py-summary-same-name-defs, py-summary-pass-through-helper, harness-py-gap, go-atoi-multivalue-sanitizer.
+
+## 2026-12-09: Phase 2 started
+Scope: two-phase cross-file scan (summaries, two-pass pipeline, Python/JS-TS/Java resolvers, fixpoint). Targets: Frame 33-case suite 28/33 or better with at most 1 safe-twin false alarm; pygoat Python SQLi seeds 3/4; byte-identical JSON across worker counts; scan time at most 3x. Procedure: Sonnet explores, Opus plans, Sonnet builds, Haiku tests. Final report will include Frame's detection mechanism ("is it rule based").
+
+## 2026-12-09: Phase 2 built, awaiting Haiku review
+Opus plan: `PLAN_PHASE2_CODE_LEVEL.md`; Sonnet code map: `PHASE2_CODE_MAP.md`. Wave 1 (WP0 stable sort + `--cross-file` flag, WP1 xfile types, WP2a/b/c IR attributes, WP3 proof-gated sink rules, WP11a twin cases), wave 2 (WP4 fact extraction, WP5 two-pass pipeline and summary cache, WP6/7/8 Python/JS-TS/Java resolvers, WP9 summaries and fixpoint, WP10 taint and engine views, WP11b `mechanism: xfile` twin check) merged and wired in the scanner tree (uncommitted, `MatchSemanticsRevision` 14, binary `zero-strike-bench\phase1\zs-phase2-final.exe`). WP12 (framework entry points through cross-file base classes) and WP13 (fix-forward on remaining Frame misses) not built: no remaining Frame case needs WP12, and WP13 would only tune against one case (`js_constructor_dao`).
+
+Measured (cross-file on): Frame 33-case suite 13 -> 32 hits, safe-side false alarms 13 -> 0; Frame real-app key 3/10 -> 6/10 (vulpy 3/3, dvpwa and NodeGoat NoSQL and merge.js still missed); twin harness 118 pairs, 116 markers hit, safe-side false alarms 12; corpus bench TP=697 FP=0 FN=0; 5-repo findings 253 (baseline 1001), output byte-identical for `--workers 1` and `8`; scan time with cross-file on within about 3x of off. One extra fix: secret entropy summed in map order, which broke byte-identity in the last float digit.
+
+## 2026-12-10: Phase 3 complete and tested
+Opus plan `PLAN_PHASE3_CODE_LEVEL.md` (inputs `PHASE3_RULE_EVIDENCE.md`, `PHASE3_CODE_MAP.md`); Sonnet builders (WP1 cross-file default, WP2a/2b rule conversions, WP3 secrets, WP4 proof labels, WP5 flow ordering, WP6 constant folding, WP7a/7b Java annotations and validation guards, WP8 guard extensions, WP9 tool role, WP10/10b/10c closure receivers and NoSQL, WP11 aiohttp, WP12 prototype pollution, WP13 inherited bases, WP16 perf); Haiku judged 157 findings blind (seed 20261210). Scanner repo `feat/precision-phase1`: Phases 1-2 commit 60b51b8, Phase 3 commit 7ce1dfa, both local, nothing pushed, `MatchSemanticsRevision` 15, `--cross-file` default on (portal `SCANNER_CROSS_FILE`, uncommitted portal edits).
+Measured: 235 findings (Phase 2: 253); corpus TP=704 FP=0 FN=0 with cross-file on and off; twins 165 pairs, 176 of 178 hit, safe-side false alarms 12 -> 11; Frame 33-case suite 33/33 with 0 false alarms; Frame real-app key 10/10; output identical across worker counts; cross-file on costs 1.0-1.3x time (WebGoat 4.8 s vs 3.7 s), 1.5x memory. Haiku-estimated true share of findings 74.0% -> 80.1% (79.3% -> 86.3% leaving out vulnerable-node scanner-bait fixtures); estimated false positives 66 -> 47. Target of 88% not reached; Frame 33/33 and 10/10 are suites we built against, not blind.
+Reverted after evidence: ZS-HTML-020 hardening demotion (judge: 6 real vs 3 false of the 9 demoted). Not fixed: WebGoat UserService.java:78 (field-sensitive taint), reachability false positives, template proof for ZS-HTML-003. Not built: WP14 two-level fingerprints. Report: `PHASE3_RESULTS_AND_COMPARISON_2026-12-10.md`.

@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     # if that still happens on your deployment's container size; raise it if scans are slow and
     # memory headroom is available.
     scanner_max_workers: int = 2
+    # Cross-file taint analysis is the scanner's default (`--cross-file on`). Set false to pass
+    # `--cross-file off` on every cloud scan, e.g. when a container is too small for the extra
+    # pass on large repos (env SCANNER_CROSS_FILE=false).
+    scanner_cross_file: bool = True
     clone_workdir_path: str = ""  # empty => OS temp dir/zs-clones (cross-platform)
     # Disk safety for clones (docs/CLONE_LIFECYCLE_AND_SCAN_REUSE.md). Refuse to start a clone when the
     # workdir volume has less than this free; 0 disables the check.

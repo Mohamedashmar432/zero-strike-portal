@@ -46,6 +46,7 @@ Fill in (only these 5 are active by default in `.env.example`):
 | `OAUTH_ENCRYPTION_KEY` | A Fernet key (see `.env.example`); encrypts AI provider keys and PATs |
 | `CORS_ORIGINS` | Leave as `["http://localhost:3000"]` |
 | `SCANNER_BINARY_PATH` | Absolute path to the binary built in step 1 |
+| `SCANNER_CROSS_FILE` | Optional. Cross-file analysis is on by default; set `false` to pass `--cross-file off` to cloud scans (escape hatch for small containers) |
 
 Everything else in `.env.example` is commented out and **optional**:
 `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`, `AZURE_DEVOPS_CLIENT_ID`/

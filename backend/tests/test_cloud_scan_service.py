@@ -102,6 +102,35 @@ def test_cloud_scan_completes_and_ingests(client, monkeypatch, tmp_path):
     asyncio.run(run())
 
 
+def _scanner_argv(monkeypatch, tmp_path, cross_file):
+    _patch_subprocess(monkeypatch, tmp_path)
+    monkeypatch.setattr(css.settings, "scanner_cross_file", cross_file)
+    seen = []
+    real = css._run
+
+    async def spy(cmd, timeout, **kw):
+        if cmd[0] != "git":
+            seen.append(list(cmd))
+        return await real(cmd, timeout, **kw)
+
+    monkeypatch.setattr(css, "_run", spy)
+
+    async def run():
+        scan = _make_cloud_scan()
+        await scan.insert()
+        await css.run_cloud_scan(str(scan.id))
+
+    asyncio.run(run())
+    return seen
+
+
+def test_cross_file_off_flag_only_when_setting_is_false(client, monkeypatch, tmp_path):
+    on = _scanner_argv(monkeypatch, tmp_path, True)
+    assert on and "--cross-file" not in on[0]
+    off = _scanner_argv(monkeypatch, tmp_path, False)
+    assert off and off[0][off[0].index("--cross-file") + 1] == "off"
+
+
 def test_cloud_scan_clone_failure_marks_failed(client, monkeypatch, tmp_path):
     _patch_subprocess(monkeypatch, tmp_path, clone_rc=128)
 

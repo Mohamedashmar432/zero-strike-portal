@@ -362,6 +362,8 @@ async def _scan_and_ingest(scan: Scan, workdir: str) -> None:
         "--workers",
         str(settings.scanner_max_workers),
     ]
+    if not settings.scanner_cross_file:
+        cmd += ["--cross-file", "off"]
     if options.enable_secrets:
         cmd.append("--enable-secrets")
     if options.enable_sca:
