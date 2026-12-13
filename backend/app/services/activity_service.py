@@ -8,6 +8,8 @@ request it describes.
 
 from datetime import datetime, timezone
 
+import time
+
 import structlog
 from bson import ObjectId
 
@@ -17,7 +19,10 @@ from app.models.user_activity_day import UserActivityDay
 logger = structlog.get_logger(__name__)
 
 # ponytail: per-process; a restart or second replica re-upserts once, which is idempotent.
-_seen: set[tuple[str, str, str | None]] = set()
+# Value is the monotonic time of the last write: `last_seen_at` is refreshed at most once per
+# _REFRESH_SECONDS so the project Audit Log can say "active now" (15 min) without a write per request.
+_seen: dict[tuple[str, str, str | None], float] = {}
+_REFRESH_SECONDS = 60.0
 _seen_day: str | None = None
 
 
@@ -43,7 +48,9 @@ async def touch(user_id: str, project_id: str | None = None) -> None:
             _seen.clear()
             _seen_day = day
         key = (user_id, day, project_id)
-        if key in _seen:
+        mono = time.monotonic()
+        last = _seen.get(key)
+        if last is not None and mono - last < _REFRESH_SECONDS:
             return
         now = datetime.now(timezone.utc)
         update: dict = {"$set": {"last_seen_at": now}, "$setOnInsert": {"first_seen_at": now}}
@@ -58,6 +65,6 @@ async def touch(user_id: str, project_id: str | None = None) -> None:
             await User.get_pymongo_collection().update_one(
                 {"_id": ObjectId(user_id)}, {"$set": {"last_seen_at": now}}
             )
-        _seen.add(key)
+        _seen[key] = mono
     except Exception:
         logger.warning("activity write failed", exc_info=True)

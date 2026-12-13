@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import status as http_status
@@ -10,6 +11,7 @@ from app.schemas.project import CloudScanQuota
 from app.schemas.project_insights import (
     CloudScanLimitRequest,
     ProjectActivityResponse,
+    ProjectAuditOverview,
     ProjectInsightsResponse,
     ScanRequestsResponse,
 )
@@ -41,6 +43,28 @@ async def get_project_activity(
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Project not found")
     since, until = project_insights_service.window(since, until)
     return await project_insights_service.project_activity(project, since, until, limit)
+
+
+@router.get("/projects/{project_id}/audit-overview", response_model=ProjectAuditOverview)
+async def get_project_audit_overview(
+    project_id: str,
+    since: datetime | None = Query(None),
+    until: datetime | None = Query(None),
+    days: int = Query(7, ge=1, le=366),
+    category: Literal["privilege", "project", "admin"] | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    project = await workspace_settings_service.load_project(project_id)
+    if project is None:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Project not found")
+    if since is None and until is None:
+        until = datetime.now(timezone.utc)
+        since = until - timedelta(days=days)
+    since, until = project_insights_service.window(since, until)
+    return await project_insights_service.audit_overview(
+        project, since, until, category=category, limit=limit, offset=offset
+    )
 
 
 @router.get("/project-insights/requests", response_model=ScanRequestsResponse)

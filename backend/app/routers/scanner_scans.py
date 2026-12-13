@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, stat
 from pydantic import ValidationError
 
 from app.core.deps import ApiKeyContext, get_api_key_context
+from app.models.project import Project
+from app.models.project_member import ProjectMember
 from app.models.project_repo import ProjectRepo
 from app.models.report import Report
 from app.models.scan import Scan
@@ -38,6 +40,23 @@ async def _owned_scan(scan_id: str, ctx: ApiKeyContext) -> Scan:
     return scan
 
 
+async def _sibling_project_ids(project_id: str) -> list[str]:
+    """Projects that share at least one person (member or owner) with this one.
+
+    Projects with no one in common are isolated from each other: a repo another team scanned says
+    nothing about this project, so it is neither a conflict nor something to reveal to this caller."""
+    project = await Project.get(project_id)
+    users = {m.user_id for m in await ProjectMember.find({"project_id": project_id}).to_list() if m.user_id}
+    if project:
+        users.add(project.owner_id)
+    if not users:
+        return []
+    ids = {m.project_id for m in await ProjectMember.find({"user_id": {"$in": list(users)}}).to_list()}
+    ids |= {str(p.id) for p in await Project.find({"owner_id": {"$in": list(users)}}).to_list()}
+    ids.discard(project_id)
+    return list(ids)
+
+
 async def _reject_foreign_repo(repo_url: str | None, ctx: ApiKeyContext, project_name: str) -> None:
     """Refuse a scan whose repo demonstrably belongs to another project.
 
@@ -45,7 +64,8 @@ async def _reject_foreign_repo(repo_url: str | None, ctx: ApiKeyContext, project
     under the other's project and nothing would look wrong. A repo "belongs" to a project when it is
     connected there or that project has scanned it before. This project's own claim always wins, so a
     repo legitimately shared by two projects is unblocked by connecting it to both. Unknown repos and
-    scans with no repo_url (older scanners) pass: there is nothing to compare against."""
+    scans with no repo_url (older scanners) pass: there is nothing to compare against. Only projects
+    sharing a member or owner with this one are compared: projects of unrelated users are isolated."""
     if not repo_url:
         return
     if await project_repo_service.find_repo_by_url(ctx.project_id, repo_url):
@@ -53,7 +73,10 @@ async def _reject_foreign_repo(repo_url: str | None, ctx: ApiKeyContext, project
     match = project_repo_service.repo_url_regex(repo_url)
     if await Scan.find_one({"project_id": ctx.project_id, "repo_url": match}):
         return
-    other = {"project_id": {"$ne": ctx.project_id}}
+    siblings = await _sibling_project_ids(ctx.project_id)
+    if not siblings:
+        return
+    other = {"project_id": {"$in": siblings}}
     if not (
         await ProjectRepo.find_one({**other, "clone_url": match})
         or await Scan.find_one({**other, "repo_url": match})

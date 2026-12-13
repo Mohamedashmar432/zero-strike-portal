@@ -127,3 +127,59 @@ class ProjectActivityResponse(BaseModel):
     name: str
     active_users: list[ActiveUser]
     timeline: list[TimelineEvent]
+
+
+class AuditKpis(BaseModel):
+    active_now: int  # users seen in the last ACTIVE_NOW_MINUTES minutes (as project members)
+    active_users_period: int
+    total_actions: int
+    errors: int  # failed audit rows + failed scans + project-scoped WARNING+ system logs
+    failed_audit_actions: int
+    failed_scans: int
+    error_logs: int
+    cicd_scans: ScanCounts
+    cloud_scans: ScanCounts
+    pipelines: int  # distinct (repo_url, ci_provider) among CI/CD scans in the window
+    api_key_uses: int
+
+
+class AuditUserRow(BaseModel):
+    user_id: str
+    email: str
+    role: str | None
+    last_seen_at: datetime | None
+    active_now: bool
+    actions: int
+    scans_started: int
+    errors: int
+
+
+class AuditTimelineEvent(BaseModel):
+    at: datetime
+    actor_type: str
+    actor_user_id: str | None
+    actor_email: str | None
+    action: str
+    category: str  # privilege | project | admin
+    success: bool
+    target_type: str | None
+    target_id: str | None
+
+
+class ProjectAuditOverview(BaseModel):
+    project_id: str
+    name: str
+    since: datetime
+    until: datetime
+    active_now_minutes: int
+    kpis: AuditKpis
+    users: list[AuditUserRow]
+    timeline: list[AuditTimelineEvent]
+    # Paging, stated so a cut can never read as the whole log: `timeline_total` is every event in the
+    # window (after the category filter), `dropped` is how many lie beyond this page, and `truncated`
+    # means the category filter hit the scan cap so `timeline_total` is a lower bound.
+    timeline_total: int
+    limit: int
+    offset: int
+    dropped: int
+    truncated: bool

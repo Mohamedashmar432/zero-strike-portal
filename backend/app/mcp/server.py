@@ -49,6 +49,7 @@ from app.services import (
     digest_service,
     live_alert_service,
     operations_service,
+    project_repo_service,
     project_stats_service,
     scan_engine_service,
     scanner_status_service,
@@ -68,8 +69,8 @@ _LEVELS_AT_OR_ABOVE = {
 JOB_KINDS = {q.kind: q for q in operations_service.QUEUES}
 
 
-def _cap(limit: int) -> int:
-    return max(1, min(int(limit), MAX_LIMIT))
+def _cap(limit: int, maximum: int = MAX_LIMIT) -> int:
+    return max(1, min(int(limit), maximum))
 
 
 def _clip(text: str | None, size: int) -> str | None:
@@ -625,11 +626,33 @@ def _scan_row(s: Scan) -> dict:
     }
 
 
-@_safe_tool
-async def list_scans(
-    project_id: str | None = None, status: str | None = None, scan_type: str | None = None, limit: int = 50
-) -> dict[str, Any]:
-    """Scans across the portal, newest first. status: pending | queued | running | completed | failed; scan_type: cloud | cicd."""
+SCAN_PAGE_MAX = 500  # list_scans / list_scan_reports page cap; every other tool stays at MAX_LIMIT
+_BRIEF_SCAN_KEYS = (
+    "id", "project_id", "status", "scan_type", "repo_url", "branch", "git_commit", "created_at",
+    "completed_at", "error_message",
+)
+
+
+def _iso(value: str | None, name: str) -> datetime | None:
+    """An ISO-8601 date or datetime; a naive value is read as UTC."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ToolError(f"{name} must be ISO-8601, e.g. 2026-11-01 or 2026-11-01T00:00:00Z") from None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _paged(total: int, offset: int, rows: list) -> dict[str, Any]:
+    """The paging fields every list reports, so a truncated page can never read as the whole set."""
+    return {"total": total, "returned": len(rows), "offset": offset, "has_more": offset + len(rows) < total}
+
+
+def _scan_criteria(
+    project_id: str | None, since: str | None, until: str | None, status: str | None = None,
+    scan_type: str | None = None, repo_url: str | None = None,
+) -> list:
     criteria: list = []
     if project_id:
         criteria.append(Scan.project_id == project_id)
@@ -637,9 +660,65 @@ async def list_scans(
         criteria.append(Scan.status == status)
     if scan_type:
         criteria.append(Scan.scan_type == scan_type)
-    q = Scan.find(*criteria)
-    rows = await q.sort("-created_at").limit(_cap(limit)).to_list()
-    return {"total": await q.count(), "items": [_scan_row(s) for s in rows]}
+    if repo_url:
+        criteria.append({"repo_url": project_repo_service.repo_url_regex(repo_url)})
+    if (start := _iso(since, "since")) is not None:
+        criteria.append(Scan.created_at >= start)
+    if (end := _iso(until, "until")) is not None:
+        criteria.append(Scan.created_at < end)
+    return criteria
+
+
+@_safe_tool
+async def list_scans(
+    project_id: str | None = None,
+    status: str | None = None,
+    scan_type: str | None = None,
+    repo_url: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    brief: bool = False,
+) -> dict[str, Any]:
+    """Scans across the portal, newest first. status: pending | queued | running | completed | failed; scan_type: cloud | cicd; repo_url matches every spelling of one repo URL; since (inclusive) / until (exclusive) are ISO-8601 on created_at. Pages of up to 500 via limit + offset; the result reports total, returned, offset and has_more. brief=true returns only id, project_id, status, scan_type, repo_url, branch, git_commit, created_at, completed_at, error_message."""
+    q = Scan.find(*_scan_criteria(project_id, since, until, status, scan_type, repo_url))
+    skip = max(0, int(offset))
+    total = await q.count()  # before skip/limit: beanie's count honours both
+    rows = await q.sort("-created_at").skip(skip).limit(_cap(limit, SCAN_PAGE_MAX)).to_list()
+    items = [_scan_row(s) for s in rows]
+    if brief:
+        items = [{k: r[k] for k in _BRIEF_SCAN_KEYS} for r in items]
+    return {**_paged(total, skip, rows), "items": items}
+
+
+@_safe_tool
+async def list_scan_reports(
+    project_id: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Per-scan report summaries for a window, newest first: brief scan row plus severity counts and finding count (suppressed findings excluded). since (inclusive) / until (exclusive) are ISO-8601 on created_at. Pages of up to 500 via limit + offset; the result reports total, returned, offset and has_more."""
+    q = Scan.find(*_scan_criteria(project_id, since, until))
+    skip = max(0, int(offset))
+    total = await q.count()  # before skip/limit: beanie's count honours both
+    rows = await q.sort("-created_at").skip(skip).limit(_cap(limit, SCAN_PAGE_MAX)).to_list()
+    severity = await project_stats_service.get_severity_by_scan_ids([str(s.id) for s in rows])
+    items = []
+    for s in rows:
+        row = _scan_row(s)
+        counts = severity.get(str(s.id))
+        by_severity = counts.model_dump(mode="json") if counts else {}
+        items.append(
+            {
+                **{k: row[k] for k in _BRIEF_SCAN_KEYS},
+                "severity": by_severity,
+                "finding_count": sum(by_severity.values()),
+            }
+        )
+    return {**_paged(total, skip, rows), "items": items}
 
 
 @_safe_tool
@@ -1110,7 +1189,7 @@ async def list_api_keys(project_id: str, limit: int = 50) -> dict[str, Any]:
 
 
 NEW_TOOLS = [
-    list_scan_rules, list_noisy_rules, get_scan_rule, get_rule_pack, list_scans, get_scan, list_findings,
+    list_scan_rules, list_noisy_rules, get_scan_rule, get_rule_pack, list_scans, list_scan_reports, get_scan, list_findings,
     get_finding, list_vulnerabilities, list_finding_reviews, list_compliance_audits, get_compliance_audit,
     list_fix_proposals, list_remediation_jobs, get_ai_usage, get_ai_budgets, list_users,
     list_webhook_channels, get_digest_status, get_live_alert_status, get_project, list_api_keys,

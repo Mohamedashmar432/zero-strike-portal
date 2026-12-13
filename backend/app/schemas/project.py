@@ -69,6 +69,19 @@ class ScanHistoryItem(BaseModel):
     ci_build_url: str | None = None
 
 
+class ProjectScanHistoryItem(ScanHistoryItem):
+    repo_id: str | None = None  # None = the scan matches no connected repo ("unlinked")
+    repo_label: str | None = None
+    repo_url: str | None = None
+
+
+class ProjectScanHistoryResponse(BaseModel):
+    items: list[ProjectScanHistoryItem]
+    total: int
+    page: int
+    page_size: int
+
+
 class OwaspSummaryResponse(BaseModel):
     project_id: str
     project_repo_id: str | None

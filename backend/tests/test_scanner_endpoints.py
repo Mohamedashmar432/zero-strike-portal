@@ -390,3 +390,19 @@ def test_swapped_project_keys_are_refused_instead_of_cross_filing_reports(client
     assert client.post("/api/v1/scans", json={}, headers=_scanner(key_b)).status_code == 201
     # Nothing landed in the wrong project.
     assert client.get(f"/api/v1/projects/{b['id']}", headers=_headers(owner)).json()["scan_count"] == 2
+
+
+def test_projects_of_unrelated_users_are_isolated_on_the_same_repo(client):
+    """Another user's project that scanned a repo must not block, or be revealed to, a user who
+    shares no project with them: each can scan the same repo under their own key."""
+    u1 = register_and_login(client, email="iso1@zerostrike.dev")
+    u2 = register_and_login(client, email="iso2@zerostrike.dev")
+    p1, p2 = _project(client, _headers(u1), "One"), _project(client, _headers(u2), "Two")
+    k1, k2 = _raw_key(client, _headers(u1), p1["id"]), _raw_key(client, _headers(u2), p2["id"])
+    repo = "https://github.com/org/shared-repo"
+
+    def scan(key):
+        return client.post("/api/v1/scans", json={"repo_url": repo}, headers=_scanner(key))
+
+    assert scan(k1).status_code == 201
+    assert scan(k2).status_code == 201

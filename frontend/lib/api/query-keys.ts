@@ -22,6 +22,8 @@ export const queryKeys = {
     operations: () => ["admin", "operations"] as const,
     projectInsights: (since: string, until: string) => ["admin", "project-insights", since, until] as const,
     scanRequests: (filters: Record<string, unknown>) => ["admin", "project-insights", "requests", filters] as const,
+    projectAudit: (projectId: string, filters: Record<string, unknown>) =>
+      ["admin", "project-audit", projectId, filters] as const,
     projectActivity: (projectId: string, since: string, until: string) =>
       ["admin", "project-insights", "activity", projectId, since, until] as const,
     webhookChannels: () => ["admin", "webhook-channels"] as const,
@@ -53,6 +55,8 @@ export const queryKeys = {
       ["projects", projectId, "owasp-summary", projectRepoId] as const,
     repoScanHistory: (projectId: string, repoId: string) =>
       ["projects", projectId, "repos", repoId, "scan-history"] as const,
+    scanHistoryPage: (projectId: string, params: object) =>
+      ["projects", projectId, "scan-history-page", params] as const,
     scanActivity: (projectId: string) => ["projects", projectId, "scan-activity"] as const,
     liveAlerts: (projectId: string) => ["projects", projectId, "live-alerts"] as const,
     aiUsage: (projectId: string) => ["projects", projectId, "ai-usage"] as const,

@@ -119,6 +119,37 @@ export function getProjectScanActivity(projectId: string) {
   return apiFetch<ProjectScanActivity>(`/projects/${projectId}/scan-activity`);
 }
 
+export type ScanHistoryPageItem = ScanHistoryItem & { repo_id: string | null; repo_label: string };
+
+export type ScanHistoryPage = {
+  items: ScanHistoryPageItem[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+export type ScanHistoryParams = {
+  repoId?: string; // "unlinked" = scans with no repo
+  since?: string; // ISO datetime, inclusive
+  until?: string; // ISO datetime, exclusive
+  status?: string;
+  scanType?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+export function getProjectScanHistory(projectId: string, p: ScanHistoryParams = {}) {
+  const q = new URLSearchParams();
+  if (p.repoId) q.set("repo_id", p.repoId);
+  if (p.since) q.set("since", p.since);
+  if (p.until) q.set("until", p.until);
+  if (p.status) q.set("status", p.status);
+  if (p.scanType) q.set("scan_type", p.scanType);
+  q.set("page", String(p.page ?? 1));
+  q.set("page_size", String(p.pageSize ?? 25));
+  return apiFetch<ScanHistoryPage>(`/projects/${projectId}/scan-history?${q.toString()}`);
+}
+
 export function getProjectOwaspSummary(projectId: string, projectRepoId?: string) {
   const params = projectRepoId ? `?project_repo_id=${encodeURIComponent(projectRepoId)}` : "";
   return apiFetch<OwaspSummary>(`/projects/${projectId}/owasp-summary${params}`);

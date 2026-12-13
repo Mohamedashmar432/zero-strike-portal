@@ -1,15 +1,23 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { Fragment, useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { getProjectScanActivity, type ProjectScanActivity, type ScanHistoryItem } from "@/lib/api/projects";
+import {
+  getProjectScanActivity,
+  getProjectScanHistory,
+  type ProjectScanActivity,
+  type ScanHistoryItem,
+  type ScanHistoryPageItem,
+} from "@/lib/api/projects";
 import { queryKeys } from "@/lib/api/query-keys";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/common/empty-state";
 import { ScanStatusBadge } from "@/components/scans/scan-status-badge";
@@ -33,6 +41,14 @@ function flatten(activity: ProjectScanActivity): FlatScan[] {
     .sort((a, b) => parseApiDate(b.created_at).getTime() - parseApiDate(a.created_at).getTime());
 }
 
+const PAGE_SIZE = 25;
+
+// A date-input value (YYYY-MM-DD) as the ISO instant of local midnight, plus `addDays`.
+function localMidnightIso(day: string, addDays = 0) {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d + addDays).toISOString();
+}
+
 function monthKey(iso: string) {
   const d = parseApiDate(iso);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -52,7 +68,7 @@ function trendData(scans: FlatScan[]) {
     }));
 }
 
-function ScanRow({ projectId, scan, isLatest }: { projectId: string; scan: FlatScan; isLatest: boolean }) {
+function ScanRow({ projectId, scan, isLatest }: { projectId: string; scan: FlatScan | (ScanHistoryPageItem & { repoLabel: string }); isLatest: boolean }) {
   return (
     <li className="relative list-none pb-4 pl-10">
       {/* node sitting on the git-graph line (the line is drawn once, behind, by the timeline) */}
@@ -105,7 +121,9 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
   });
   const [trendScope, setTrendScope] = useState<string>(ALL);
   const [listRepo, setListRepo] = useState<string>(ALL);
-  const [listMonth, setListMonth] = useState<string>(ALL);
+  const [fromDay, setFromDay] = useState("");
+  const [toDay, setToDay] = useState("");
+  const [page, setPage] = useState(1);
 
   const allScans = useMemo(() => (activity ? flatten(activity) : []), [activity]);
 
@@ -115,20 +133,25 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
   );
   const chartData = useMemo(() => trendData(trendScans), [trendScans]);
 
-  // List: repo-filtered first (so the month options match what's shown), then month-filtered.
-  const repoFiltered = useMemo(
-    () => (listRepo === ALL ? allScans : allScans.filter((s) => s.repoId === listRepo)),
-    [allScans, listRepo]
-  );
-  const months = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const s of repoFiltered) if (!seen.has(monthKey(s.created_at))) seen.set(monthKey(s.created_at), monthLabel(s.created_at));
-    return [...seen.entries()].sort((a, b) => b[0].localeCompare(a[0]));
-  }, [repoFiltered]);
+  const historyParams = {
+    repoId: listRepo === ALL ? undefined : listRepo === "" ? "unlinked" : listRepo,
+    since: fromDay ? localMidnightIso(fromDay) : undefined,
+    until: toDay ? localMidnightIso(toDay, 1) : undefined, // exclusive, so include the whole "to" day
+    page,
+    pageSize: PAGE_SIZE,
+  };
+  const { data: history, isFetching: historyFetching } = useQuery({
+    queryKey: queryKeys.projects.scanHistoryPage(projectId, historyParams),
+    queryFn: () => getProjectScanHistory(projectId, historyParams),
+    placeholderData: keepPreviousData,
+  });
   const listScans = useMemo(
-    () => (listMonth === ALL ? repoFiltered : repoFiltered.filter((s) => monthKey(s.created_at) === listMonth)),
-    [repoFiltered, listMonth]
+    () => (history?.items ?? []).map((s) => ({ ...s, repoLabel: s.repo_label })),
+    [history]
   );
+  const total = history?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const filtered = listRepo !== ALL || !!fromDay || !!toDay;
 
   if (isLoading) return <Skeleton className="h-64 w-full" />;
   if (!activity || activity.repos.length === 0) {
@@ -136,14 +159,14 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
   }
 
   const repoOptions = activity.repos.map((g) => ({ id: g.repo_id ?? "", label: g.repo_label }));
-  const labelFor = (id: string) => repoOptions.find((r) => r.id === id)?.label;
+  const labelFor = (id: string) => repoOptions.find((r) => r.id === id)?.label ?? "Unlinked scans";
 
   return (
     <div className="space-y-6">
       {/* ---- Trend chart ---- */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
-          <CardTitle className="text-sm font-normal text-muted-foreground">Findings trend</CardTitle>
+          <CardTitle className="text-sm font-normal text-muted-foreground">Findings trend (last 50 scans)</CardTitle>
           <Select value={trendScope} onValueChange={(v) => setTrendScope(v ?? ALL)}>
             <SelectTrigger size="sm" className="w-full sm:w-56">
               <SelectValue>{trendScope === ALL ? "All repositories" : labelFor(trendScope)}</SelectValue>
@@ -184,9 +207,14 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
       {/* ---- Scan history (git-tree timeline) ---- */}
       <Card>
         <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle className="text-sm font-normal text-muted-foreground">Scan history</CardTitle>
-          <div className="flex flex-wrap gap-2">
-            <Select value={listRepo} onValueChange={(v) => { setListRepo(v ?? ALL); setListMonth(ALL); }}>
+          <CardTitle className="text-sm font-normal text-muted-foreground">
+            Scan history
+            <span className="ml-2 font-mono text-foreground" aria-live="polite">
+              {history ? `${total} ${total === 1 ? "scan" : "scans"}${filtered ? " match" : ""}` : ""}
+            </span>
+          </CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={listRepo} onValueChange={(v) => { setListRepo(v ?? ALL); setPage(1); }}>
               <SelectTrigger size="sm" className="w-full sm:w-48">
                 <SelectValue>{listRepo === ALL ? "All repositories" : labelFor(listRepo)}</SelectValue>
               </SelectTrigger>
@@ -199,23 +227,27 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
                 ))}
               </SelectContent>
             </Select>
-            <Select value={listMonth} onValueChange={(v) => setListMonth(v ?? ALL)}>
-              <SelectTrigger size="sm" className="w-full sm:w-40">
-                <SelectValue>{listMonth === ALL ? "All months" : months.find(([k]) => k === listMonth)?.[1]}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>All months</SelectItem>
-                {months.map(([key, label]) => (
-                  <SelectItem key={key} value={key}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              From
+              <Input type="date" className="h-8 w-36" value={fromDay} max={toDay || undefined}
+                onChange={(e) => { setFromDay(e.target.value); setPage(1); }} />
+            </label>
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              To
+              <Input type="date" className="h-8 w-36" value={toDay} min={fromDay || undefined}
+                onChange={(e) => { setToDay(e.target.value); setPage(1); }} />
+            </label>
+            {(fromDay || toDay) && (
+              <Button variant="ghost" size="sm" onClick={() => { setFromDay(""); setToDay(""); setPage(1); }}>
+                Clear dates
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
-          {listScans.length === 0 ? (
+          {!history ? (
+            <Skeleton className="h-40 w-full" />
+          ) : listScans.length === 0 ? (
             <EmptyState title="No scans" description="No scans match the selected filters." />
           ) : (
             <ol className="relative">
@@ -225,7 +257,7 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
                 // A month tag is emitted whenever the month changes going down the list (only in
                 // the "All months" view — a single-month filter needs no dividers).
                 const showMonth =
-                  listMonth === ALL && (i === 0 || monthKey(scan.created_at) !== monthKey(listScans[i - 1].created_at));
+                  i === 0 || monthKey(scan.created_at) !== monthKey(listScans[i - 1].created_at);
                 return (
                   <Fragment key={scan.scan_id}>
                     {showMonth && (
@@ -236,11 +268,26 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
                         </span>
                       </li>
                     )}
-                    <ScanRow projectId={projectId} scan={scan} isLatest={i === 0} />
+                    <ScanRow projectId={projectId} scan={scan} isLatest={page === 1 && i === 0 && !filtered} />
                   </Fragment>
                 );
               })}
             </ol>
+          )}
+          {total > PAGE_SIZE && (
+            <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+              <span className="font-mono">
+                Page {page} of {pageCount}
+              </span>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" disabled={page <= 1 || historyFetching} onClick={() => setPage((p) => p - 1)}>
+                  Previous
+                </Button>
+                <Button variant="outline" size="sm" disabled={page >= pageCount || historyFetching} onClick={() => setPage((p) => p + 1)}>
+                  Next
+                </Button>
+              </div>
+            </div>
           )}
         </CardContent>
       </Card>

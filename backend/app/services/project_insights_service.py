@@ -16,9 +16,14 @@ from app.models.project import Project
 from app.models.project_member import ProjectMember
 from app.models.project_repo import ProjectRepo
 from app.models.scan import Scan
+from app.models.system_log import SystemLog
 from app.models.user import User
 from app.models.user_activity_day import UserActivityDay
 from app.schemas.project_insights import (
+    AuditKpis,
+    AuditTimelineEvent,
+    AuditUserRow,
+    ProjectAuditOverview,
     ActiveUser,
     CveRef,
     InsightsTotals,
@@ -33,7 +38,7 @@ from app.schemas.project_insights import (
     ScanRequestItem,
     ScanRequestsResponse,
 )
-from app.services import cloud_scan_quota_service
+from app.services import audit_service, cloud_scan_quota_service
 
 _MAX_RANGE = timedelta(days=366)
 _DEFAULT_RANGE = timedelta(days=30)
@@ -339,3 +344,171 @@ async def list_requests(
         for d in docs
     ]
     return ScanRequestsResponse(total=total, items=items)
+
+
+# ---------------------------------------------------------------------------------------------
+# Per-project Audit Log tab (docs/PROJECT_AUDIT_HISTORY_MCP_PLAN.md section 3)
+# ---------------------------------------------------------------------------------------------
+ACTIVE_NOW_MINUTES = 15
+_CATEGORY_SCAN_CAP = 20_000  # rows read when a category filter needs the Python-side classifier
+_FAIL_RE = {"$regex": "fail", "$options": "i"}
+
+
+async def audit_overview(
+    project: Project,
+    since: datetime,
+    until: datetime,
+    *,
+    category: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> ProjectAuditOverview:
+    pid = str(project.id)
+    audit_col = AuditLog.get_pymongo_collection()
+    scan_col = Scan.get_pymongo_collection()
+    in_window = {"$gte": since, "$lt": until}
+    audit_q = {"$or": [{"project_id": pid}, {"metadata.project_id": pid}], "created_at": in_window}
+    scan_q = {"project_id": pid, "created_at": in_window}
+
+    # --- audit counts (exact, in Mongo) ---------------------------------------------------
+    total_actions = await audit_col.count_documents(audit_q)
+    failed_audit = await audit_col.count_documents({**audit_q, "action": _FAIL_RE})
+    api_key_uses = await audit_col.count_documents({**audit_q, "actor_type": "api_key"})
+    actions_by_user: dict[str, int] = {}
+    errors_by_user: dict[str, int] = {}
+    async for r in audit_col.aggregate(
+        [
+            {"$match": {**audit_q, "actor_user_id": {"$ne": None}}},
+            {"$group": {"_id": {"u": "$actor_user_id", "a": "$action"}, "n": {"$sum": 1}}},
+        ]
+    ):
+        u = r["_id"]["u"]
+        actions_by_user[u] = actions_by_user.get(u, 0) + r["n"]
+        if audit_service.is_failure(r["_id"]["a"]):
+            errors_by_user[u] = errors_by_user.get(u, 0) + r["n"]
+
+    # --- scans -----------------------------------------------------------------------------
+    cicd, cloud = ScanCounts(), ScanCounts()
+    scans_by_user: dict[str, int] = {}
+    pipelines: set[tuple[str | None, str | None]] = set()
+    async for r in scan_col.aggregate(
+        [
+            {"$match": scan_q},
+            {
+                "$group": {
+                    "_id": {
+                        "t": "$scan_type", "s": "$status", "u": "$created_by",
+                        "repo": "$repo_url", "ci": "$ci_provider",
+                    },
+                    "n": {"$sum": 1},
+                }
+            },
+        ]
+    ):
+        k = r["_id"]
+        _add(cicd if k["t"] == "cicd" else cloud, k["t"], k["s"], r["n"])
+        if k["t"] == "cicd":
+            pipelines.add((k.get("repo"), k.get("ci")))
+        if k.get("u"):
+            scans_by_user[k["u"]] = scans_by_user.get(k["u"], 0) + r["n"]
+            if k["s"] == "failed":
+                errors_by_user[k["u"]] = errors_by_user.get(k["u"], 0) + r["n"]
+    error_logs = await SystemLog.get_pymongo_collection().count_documents(
+        {"created_at": in_window, "context.project_id": pid}
+    )
+
+    # --- users (members only: an admin merely viewing is not recorded in project_ids) ------
+    now = datetime.now(timezone.utc)
+    active_cut = now - timedelta(minutes=ACTIVE_NOW_MINUTES)
+    last_seen: dict[str, datetime] = {}
+    async for r in UserActivityDay.get_pymongo_collection().aggregate(
+        [
+            {"$match": {"day": _day_range(since, until), "project_ids": pid}},
+            {"$group": {"_id": "$user_id", "last": {"$max": "$last_seen_at"}}},
+        ]
+    ):
+        last_seen[r["_id"]] = as_utc(r["last"])
+    # "Now" may be outside the window (a past range); active_now always means the last 15 minutes.
+    active_now_ids: set[str] = set()
+    async for r in UserActivityDay.get_pymongo_collection().find(
+        {"day": {"$in": sorted({active_cut.strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d")})},
+         "project_ids": pid, "last_seen_at": {"$gte": active_cut}},
+        {"user_id": 1},
+    ):
+        active_now_ids.add(r["user_id"])
+
+    ids = set(last_seen) | set(actions_by_user) | set(scans_by_user) | active_now_ids
+    valid = [PydanticObjectId(u) for u in ids if PydanticObjectId.is_valid(u)]
+    people = {str(u.id): u for u in await User.find(In(User.id, valid)).to_list()} if valid else {}
+    rows = [
+        AuditUserRow(
+            user_id=u,
+            email=people[u].email if u in people else "(deleted user)",
+            role=getattr(people.get(u), "role", None),
+            last_seen_at=last_seen.get(u),
+            active_now=u in active_now_ids,
+            actions=actions_by_user.get(u, 0),
+            scans_started=scans_by_user.get(u, 0),
+            errors=errors_by_user.get(u, 0),
+        )
+        for u in ids
+    ]
+    rows.sort(key=lambda r: (-r.actions, -r.scans_started, r.email))
+
+    # --- timeline ---------------------------------------------------------------------------
+    truncated = False
+    cursor = AuditLog.find(audit_q).sort("-created_at")
+    if category is None:
+        total = total_actions
+        page = await cursor.skip(offset).limit(limit).to_list()
+    else:
+        fetched = await cursor.limit(_CATEGORY_SCAN_CAP).to_list()
+        truncated = total_actions > _CATEGORY_SCAN_CAP
+        matched = [a for a in fetched if audit_service.classify(a.action, pid) == category]
+        total = len(matched)
+        page = matched[offset : offset + limit]
+    actor_ids = {a.actor_user_id for a in page if a.actor_user_id and a.actor_user_id not in people}
+    extra = [PydanticObjectId(u) for u in actor_ids if PydanticObjectId.is_valid(u)]
+    if extra:
+        people.update({str(u.id): u for u in await User.find(In(User.id, extra)).to_list()})
+    timeline = [
+        AuditTimelineEvent(
+            at=as_utc(a.created_at),
+            actor_type=a.actor_type,
+            actor_user_id=a.actor_user_id,
+            actor_email=people[a.actor_user_id].email if a.actor_user_id in people else None,
+            action=a.action,
+            category=audit_service.classify(a.action, pid),
+            success=not audit_service.is_failure(a.action),
+            target_type=a.target_type,
+            target_id=a.target_id,
+        )
+        for a in page
+    ]
+    return ProjectAuditOverview(
+        project_id=pid,
+        name=project.name,
+        since=since,
+        until=until,
+        active_now_minutes=ACTIVE_NOW_MINUTES,
+        kpis=AuditKpis(
+            active_now=len(active_now_ids),
+            active_users_period=len(last_seen),
+            total_actions=total_actions,
+            errors=failed_audit + cicd.failed + cloud.failed + error_logs,
+            failed_audit_actions=failed_audit,
+            failed_scans=cicd.failed + cloud.failed,
+            error_logs=error_logs,
+            cicd_scans=cicd,
+            cloud_scans=cloud,
+            pipelines=len(pipelines),
+            api_key_uses=api_key_uses,
+        ),
+        users=rows,
+        timeline=timeline,
+        timeline_total=total,
+        limit=limit,
+        offset=offset,
+        dropped=max(0, total - offset - len(timeline)),
+        truncated=truncated,
+    )

@@ -10,6 +10,7 @@ from app.core.deps import get_current_user
 from app.models.api_key import ApiKey
 from app.models.audit_log import AuditLog
 from app.models.project import Project
+from app.models.scan import ScanStatus, ScanType
 from app.models.project_member import ProjectMember
 from app.models.project_repo import ProjectRepo
 from app.models.user import User
@@ -31,6 +32,7 @@ from app.schemas.project import (
     ProjectCreateRequest,
     ProjectResponse,
     ProjectScanActivityResponse,
+    ProjectScanHistoryResponse,
     ProjectStatsItem,
     ProjectStatsResponse,
     ProjectUpdateRequest,
@@ -548,6 +550,27 @@ async def get_project_scan_activity(project_id: str, user: User = Depends(get_cu
     await project_service.get_project_or_404(project_id)
     await project_service.require_member(project_id, user)
     return await project_stats_service.get_project_scan_activity(project_id)
+
+
+@router.get("/{project_id}/scan-history", response_model=ProjectScanHistoryResponse)
+async def get_project_scan_history(
+    project_id: str,
+    repo_id: str | None = Query(None, description="A connected repo id, or 'unlinked'"),
+    since: datetime | None = Query(None, description="created_at >= since"),
+    until: datetime | None = Query(None, description="created_at < until"),
+    status: ScanStatus | None = Query(None),
+    scan_type: ScanType | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+    user: User = Depends(get_current_user),
+):
+    """The project's full scan history, filtered and paged on the server; `total` is the true count."""
+    await project_service.get_project_or_404(project_id)
+    await project_service.require_member(project_id, user)
+    return await project_stats_service.get_project_scan_history(
+        project_id, repo_id=repo_id, since=since, until=until, status=status, scan_type=scan_type,
+        page=page, page_size=page_size,
+    )
 
 
 @router.get("/{project_id}/audit-log", response_model=Page)

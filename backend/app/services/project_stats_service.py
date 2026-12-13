@@ -21,6 +21,8 @@ from app.models.user import User
 from app.schemas.dashboard import SeverityCounts
 from app.schemas.project import (
     ProjectScanActivityResponse,
+    ProjectScanHistoryItem,
+    ProjectScanHistoryResponse,
     ProjectStatsItem,
     RepoScanGroup,
     ScanHistoryItem,
@@ -548,6 +550,96 @@ async def get_project_scan_activity(project_id: str, limit_per_repo: int = 50) -
         current_findings=current,
         current_findings_total=sum(current.model_dump().values()),
     )
+
+
+def _repo_scan_criteria(repos, repo_id: str) -> dict | None:
+    """Mongo criteria equivalent to `repo_key_resolver` landing a scan in `repo_id` ("unlinked" =
+    the scans it resolves to no connected repo). None when repo_id names no repo of the project."""
+    ids = [str(r.id) for r in repos]
+    legacy = [
+        {"project_repo_id": None, "repo_url": project_repo_service.repo_url_regex(r.clone_url)}
+        for r in repos
+        if r.clone_url
+    ]
+    if repo_id == "unlinked":
+        return {"$nor": [{"project_repo_id": {"$in": ids}}, *legacy]}
+    repo = next((r for r in repos if str(r.id) == repo_id), None)
+    if repo is None:
+        return None
+    ors: list[dict] = [{"project_repo_id": repo_id}]
+    if repo.clone_url:
+        ors.append({"project_repo_id": None, "repo_url": project_repo_service.repo_url_regex(repo.clone_url)})
+    return {"$or": ors}
+
+
+async def get_project_scan_history(
+    project_id: str,
+    *,
+    repo_id: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    status: str | None = None,
+    scan_type: str | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> ProjectScanHistoryResponse:
+    """Server-filtered, paginated scan history, newest first, with no cap on how far back it reaches
+    (unlike get_project_scan_activity, which keeps only the newest scans per repo). `since` is
+    inclusive, `until` exclusive, both on created_at."""
+    repos = await project_repo_service.list_repos(project_id)
+    criteria: list = [{"project_id": project_id}]
+    if repo_id:
+        repo_criteria = _repo_scan_criteria(repos, repo_id)
+        if repo_criteria is None:
+            return ProjectScanHistoryResponse(items=[], total=0, page=page, page_size=page_size)
+        criteria.append(repo_criteria)
+    if since or until:
+        window: dict = {}
+        if since:
+            window["$gte"] = since
+        if until:
+            window["$lt"] = until
+        criteria.append({"created_at": window})
+    if status:
+        criteria.append({"status": status})
+    if scan_type:
+        criteria.append({"scan_type": scan_type})
+    query = Scan.find({"$and": criteria})
+    total = await query.count()
+    scans = await query.sort(-Scan.created_at).skip((page - 1) * page_size).limit(page_size).to_list()
+
+    counts_by_scan = await get_severity_by_scan_ids([str(s.id) for s in scans])
+    names = await _resolve_scanner_names(scans)
+    resolve = repo_key_resolver(repos)
+    by_id = {str(r.id): r for r in repos}
+
+    items = []
+    for scan in scans:
+        counts = counts_by_scan.get(str(scan.id), SeverityCounts())
+        key = resolve(scan)
+        repo = by_id.get(key)
+        items.append(
+            ProjectScanHistoryItem(
+                scan_id=str(scan.id),
+                status=scan.status,
+                created_at=scan.created_at,
+                completed_at=scan.completed_at,
+                total_findings=sum(counts.model_dump().values()),
+                findings_by_severity=counts,
+                scan_type=scan.scan_type,
+                scanned_by=_scanned_by(scan, names),
+                triggered_by=scan.triggered_by,
+                branch=scan.branch,
+                git_commit=scan.git_commit,
+                ci_provider=scan.ci_provider,
+                ci_build_number=scan.ci_build_number,
+                ci_build_url=scan.ci_build_url,
+                repo_id=key if repo else None,
+                repo_label=(repo.label or repo.repo_full_name) if repo else "Unlinked scans",
+                repo_url=scan.repo_url,
+            )
+        )
+    return ProjectScanHistoryResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 async def get_owasp_summary(project_id: str, project_repo_id: str | None = None) -> dict[str, int]:

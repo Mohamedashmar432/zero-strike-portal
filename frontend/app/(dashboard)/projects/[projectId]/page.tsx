@@ -82,6 +82,7 @@ import { ProjectOverviewHub } from "@/components/projects/project-overview-hub";
 import { ProjectDastTab } from "@/components/projects/project-dast-tab";
 import { ProjectAttackSimTab } from "@/components/projects/project-attack-sim-tab";
 import { ProjectOwaspSection } from "@/components/projects/project-owasp-section";
+import { ProjectAuditTab } from "@/components/projects/project-audit-tab";
 import { ProjectHistoryTab } from "@/components/projects/project-history-tab";
 import { AiAnalyticsDashboard } from "@/components/ai/ai-analytics-dashboard";
 import { ProjectComplianceTab } from "@/components/projects/project-compliance-tab";
@@ -1233,6 +1234,7 @@ export default function ProjectDetailPage() {
     "compliance",
     "compliance-config",
     "owasp",
+    "audit",
     "auto-fix",
     "ai-usage",
     "repos",
@@ -1244,6 +1246,8 @@ export default function ProjectDetailPage() {
   // Derived from the URL, not held in state. This page never remounts on a same-route
   // navigation, so a `?tab=…` link from inside it (Compliance → Configure) changed the URL
   // and left the old tab rendered while the state was the source of truth.
+  const { user: authUser } = useAuth();
+  const isPortalAdmin = authUser?.role === "admin";
   const activeTab = tabParam && TAB_VALUES.includes(tabParam) ? tabParam : "overview";
 
   const {
@@ -1393,6 +1397,7 @@ export default function ProjectDetailPage() {
             {activeTab === "scans" && <ScansTab projectId={projectId} />}
             {activeTab === "dast" && <ProjectDastTab projectId={projectId} />}
             {activeTab === "attack-sim" && <ProjectAttackSimTab projectId={projectId} />}
+            {activeTab === "audit" && isPortalAdmin && <ProjectAuditTab projectId={projectId} />}
             {activeTab === "history" && <ProjectHistoryTab projectId={projectId} />}
             {activeTab === "compliance" && <ProjectComplianceTab projectId={projectId} />}
             {activeTab === "compliance-config" && (

@@ -85,7 +85,8 @@ Webhook URLs are never returned, only their host.
 | `list_noisy_rules` | Rules over the noisy threshold, worst first | `rule_stats` |
 | `get_scan_rule` | One rule's stats, retire/custom state, who tagged which project's finding a false positive | `rule_stats`, `rule_fp_history`, `CustomRule` |
 | `get_rule_pack` | Active pack, recent versions, pending (unpublished) changes, custom-rule metadata | `RulePackVersion`, `pending_changes` |
-| `list_scans` / `get_scan` | Scans by project/status/type; one scan with stage, error, scanner version, CI fields, severity counts | `Scan` |
+| `list_scans` / `get_scan` | Scans by project/status/type/repo_url and a `since`/`until` window (ISO-8601 on `created_at`; `since` inclusive, `until` exclusive), paged with `limit` (up to 500) + `offset`, `brief=true` for compact rows; the result states `total`, `returned`, `offset`, `has_more`. One scan with stage, error, scanner version, CI fields, severity counts | `Scan` |
+| `list_scan_reports` | Per-scan severity counts and finding count for a project/window, brief rows, same `since`/`until`/`limit`/`offset` and paging fields | `Scan`, `project_stats_service.get_severity_by_scan_ids` |
 | `list_findings` / `get_finding` | A scan's raw findings; one finding with guidance and triage | `Finding` |
 | `list_vulnerabilities` | Tracked vulnerabilities by project/severity/status/rule | `Vulnerability` |
 | `list_finding_reviews` | The admin false-positive / accepted-risk queue | `finding_reviews._items` |

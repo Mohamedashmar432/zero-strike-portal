@@ -131,7 +131,7 @@ def _all_calls(pid, sid, member_id):
     """Every new tool called with arguments that reach the seeded data."""
     return {
         "list_scan_rules": {}, "list_noisy_rules": {}, "get_scan_rule": {"rule_id": "ZS-NOISY"},
-        "get_rule_pack": {}, "list_scans": {"project_id": pid}, "get_scan": {"id": sid},
+        "get_rule_pack": {}, "list_scans": {"project_id": pid}, "list_scan_reports": {"project_id": pid}, "get_scan": {"id": sid},
         "list_findings": {"scan_id": sid}, "list_vulnerabilities": {"project_id": pid},
         "list_finding_reviews": {}, "list_compliance_audits": {"project_id": pid},
         "list_fix_proposals": {"project_id": pid}, "list_remediation_jobs": {"project_id": pid},
@@ -144,7 +144,7 @@ def _all_calls(pid, sid, member_id):
 def test_new_tools_are_registered_and_read_only(seeded):
     client, token, *_ = seeded
     tools = {t["name"]: t for t in _rpc(client, token, "tools/list").json()["result"]["tools"]}
-    assert NEW_TOOLS <= tools.keys() and len(NEW_TOOLS) == 22
+    assert NEW_TOOLS <= tools.keys() and len(NEW_TOOLS) == 23
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
 
 
@@ -253,7 +253,8 @@ def test_new_list_tools_cap_limit_at_200(seeded):
         )
 
     _run(_more())
-    assert len(_call(client, token, "list_scans", limit=100000)["items"]) == 200
+    # list_scans pages up to 500 (not 200), so all 206 scans fit one page.
+    assert len(_call(client, token, "list_scans", limit=100000)["items"]) == 206
     assert len(_call(client, token, "list_scans", limit=2)["items"]) == 2
 
 
@@ -262,7 +263,7 @@ def test_each_new_tool_call_is_audited(seeded):
     _call(client, token, "list_scans", project_id=pid, limit=5)
     rows = [a for a in _run(AuditLog.find_all().to_list()) if a.action == "MCP tool called"]
     assert rows[-1].metadata["tool"] == "list_scans"
-    assert rows[-1].metadata["arguments"] == {"project_id": pid, "limit": 5}
+    assert rows[-1].metadata["arguments"].items() >= {"project_id": pid, "limit": 5}.items()
 
 
 def test_new_tools_still_refuse_non_admin_and_demoted_admin(seeded):

@@ -10,6 +10,7 @@ import {
   Key,
   LayoutDashboard,
   Radar,
+  ScrollText,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -21,6 +22,7 @@ import {
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { useHasRole } from "@/lib/hooks/use-has-role";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/lib/api/projects";
 
@@ -74,6 +76,8 @@ export function ProjectSidebar({ project, counts }: ProjectSidebarProps) {
   const activeTab = activeItemId(pathname, project.id, tab);
   const isOverview = activeTab === "overview";
   const base = `/projects/${project.id}`;
+  // Cosmetic only: the audit-overview endpoint is require_admin, so the server is the gate.
+  const isAdmin = useHasRole("admin");
 
   // Collapse is a per-browser preference. The layout mounts this only after the client-side
   // project query resolves, so reading storage in the initializer can't mismatch SSR.
@@ -125,6 +129,7 @@ export function ProjectSidebar({ project, counts }: ProjectSidebarProps) {
       items: [
         { id: "compliance", label: "Compliance Audits", icon: ShieldCheck },
         { id: "owasp", label: "OWASP Top 10", icon: Radar },
+        { id: "audit", label: "Audit Log", icon: ScrollText, hidden: !isAdmin },
       ],
     },
     {
