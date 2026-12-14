@@ -43,8 +43,7 @@ export function PricingOverrideFields({
         </div>
       </div>
       <p className="mt-1.5 text-xs text-muted-foreground">
-        Leave blank to use the live price list. Set it for negotiated rates, Azure deployments or self-hosted
-        models, which the list cannot price.
+        Blank uses the live price list. Set it for negotiated or self-hosted pricing.
       </p>
     </fieldset>
   );

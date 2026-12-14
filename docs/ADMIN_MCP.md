@@ -98,6 +98,28 @@ Webhook URLs are never returned, only their host.
 | `get_digest_status` / `get_live_alert_status` | Digest schedule and last send; live advisory watcher health | `digest_service`, `live_alert_service.status` |
 | `get_project` | Full project config, overrides, and effective policies | `workspace_settings_service.effective_*` |
 | `list_api_keys` | A project's key metadata (prefix, label, expiry, last used) | `ApiKey` |
+| `get_finding_review` | One finding's exemption request: requester/reviewer (masked emails), redacted justification, window and due date, extension and its history, extension headroom, thread count plus the last 20 messages (500 chars each, redacted). No snippet | `Vulnerability.review`, `ReviewMessage`, `finding_review_service.extension_headroom` |
+| `list_project_reviews` | A project's exemption requests: `status` (all or a review status), `kind`, paged (`limit` max 200, `offset`, `has_more`); masked people, due or until date, extension status | `Vulnerability.review` |
+| `get_project_audit_trail` | A project's audit overview: KPIs, active users (masked), timeline newest first, `timeline_total`, `dropped`, `truncated`; window `since`/`until` or `days` 1-366, `category` | `project_insights_service.audit_overview` |
+| `list_project_members` | Members (masked email, role, accepted, joined, last seen, `active_now`, `active_days_30`) and pending invites (masked email, no token) | `ProjectMember`, `UserActivityDay` |
+| `get_project_progress` | Per project (or all, paged): fixed (by scan / manual), dismissed, risk accepted, new, reopened, scans, mean and median time to fix, week-over-week and month-over-month trend, open counts now. UTC periods (week starts Monday) | `Vulnerability`, `Scan`, `project_stats_service` |
+
+### Project scan history recipe
+
+There is no dedicated tool: `list_scans(project_id=..., brief=true, limit=500, offset=0)` and repeat with the
+returned `offset + returned` until `has_more` is false. Add `since`/`until`, `status`, `scan_type` or `repo_url` to
+narrow it; `list_scan_reports` returns the same window with severity counts.
+
+### How to read `get_project_progress`
+
+Counts are computed from the current state, so a finding fixed last week and reopened this week does not appear in
+last week's `fixed` (a reopen clears the fixed date, and only the latest reopen is stored). `first_seen_at` is when the
+portal first saw a finding, so `mttr_days` is time from first detection to fix, not from introduction. `dismissed`
+(false positive, duplicate, won't fix, not reproducible) is never counted as fixed, and `risk_accepted` counts
+admin-confirmed acceptances decided in the period. `fixed_by_scan` is scanner-verified; a period with no completed
+scan reports it as 0 and says so. `delta_percent` is null when the previous period is 0. Nothing is estimated; a
+period that starts before `data_since` is marked `partial_period`. Persisting per-scan new/fixed/reopened counts
+(which would keep reopened fixes visible) is not built.
 
 ## Not yet
 

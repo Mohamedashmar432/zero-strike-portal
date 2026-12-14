@@ -61,7 +61,7 @@ export function DeleteScanButton({
         {!iconOnly && "Delete"}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Delete this scan?</DialogTitle>
             <DialogDescription>

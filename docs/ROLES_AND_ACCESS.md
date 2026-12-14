@@ -43,6 +43,7 @@ or recipients and are unaffected.
 
 * `GET /audit-logs` and `GET /audit-logs/verify` (not `/audit-logs/system`, which stays admin-only)
 * `GET /projects/{id}/access-report`
+* `GET /projects/{id}/risk-acceptances` and its `report.pdf` / `report.csv` exports (`require_member_or_auditor`; emails masked, justifications redacted)
 * `GET /projects/{id}/compliance-audits` and `GET /compliance/audits/{id}` (`require_member_or_auditor`)
 * `GET /projects` lists every project, read-only
 
@@ -122,7 +123,9 @@ audit-log system logs and similar) are not listed. Portal admins pass every row.
 | `/api/v1/projects/{project_id}/repos/{repo_id}/reauth` | POST | yes | no | no |  |
 | `/api/v1/projects/{project_id}/repos/{repo_id}/scan-history` | GET | yes | yes | yes |  |
 | `/api/v1/projects/{project_id}/repos/{repo_id}/sync` | POST | yes | yes | no |  |
-| `/api/v1/projects/{project_id}/risk-acceptances` | GET | yes | yes | yes |  |
+| `/api/v1/projects/{project_id}/risk-acceptances` | GET | yes | yes | yes | also auditor (read) |
+| `/api/v1/projects/{project_id}/risk-acceptances/report.csv` | GET | yes | yes | yes | also auditor (read) |
+| `/api/v1/projects/{project_id}/risk-acceptances/report.pdf` | GET | yes | yes | yes | also auditor (read) |
 | `/api/v1/projects/{project_id}/risk-acknowledgements` | GET | yes | yes | yes |  |
 | `/api/v1/projects/{project_id}/risk-acknowledgements/{batch_id}` | GET | yes | yes | yes |  |
 | `/api/v1/projects/{project_id}/risk-acknowledgements/{batch_id}/acknowledge` | POST | yes | yes | no |  |

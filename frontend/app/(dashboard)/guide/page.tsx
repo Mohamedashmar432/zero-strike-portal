@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { RequireRole } from "@/components/auth/require-role";
 import { CopyCommand } from "@/components/common/copy-command";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -186,15 +187,25 @@ export default function GuidePage() {
         <nav className="hidden lg:block">
           <div className="sticky top-6 space-y-0.5">
             <p className="legend mb-2 px-2.5 text-muted-foreground">On this page</p>
-            {TOC.map((t) => (
-              <a
-                key={t.id}
-                href={`#${t.id}`}
-                className="block rounded-sm px-2.5 py-1.5 font-mono text-[12px] tracking-[-0.01em] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                {t.label}
-              </a>
-            ))}
+            {TOC.map((t) => {
+              const link = (
+                <a
+                  key={t.id}
+                  href={`#${t.id}`}
+                  className="block rounded-sm px-2.5 py-1.5 font-mono text-[12px] tracking-[-0.01em] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  {t.label}
+                </a>
+              );
+              // The admin section is absent, not tagged, for anyone who is not a portal admin.
+              return t.id === "admin" ? (
+                <RequireRole key={t.id} role="admin">
+                  {link}
+                </RequireRole>
+              ) : (
+                link
+              );
+            })}
           </div>
         </nav>
 
@@ -883,68 +894,70 @@ export default function GuidePage() {
           </Section>
 
           {/* ─────────────────────────── Admin ─────────────────────────── */}
-          <Section
-            id="admin"
-            title="Admin-only controls"
-            icon={BookOpen}
-            lede="Anything that authorises spend or grants access is portal-admin only and has no project override. If a page below refuses to load its data or hides its controls for you, you are not an admin — that is the intended behaviour, not a bug."
-          >
-            <div className="grid gap-3 sm:grid-cols-2">
-              {[
-                {
-                  href: "/admin/users",
-                  label: "Users",
-                  body: "Approve or decline pending signups (the applicant is emailed either way), promote, disable or delete. Role changes are recorded as privilege events.",
-                },
-                {
-                  href: "/admin/auto-fix-requests",
-                  label: "Project Requests",
-                  body: "Projects asking for extra Auto-Fix allowance. Granting quota is a spend decision.",
-                },
-                {
-                  href: "/admin/audit-log",
-                  label: "Audit Log",
-                  body: "Immutable. Bucketed into privilege / project / admin, with counts over the whole window.",
-                },
-                {
-                  href: "/admin/control-panel",
-                  label: "Control Panel",
-                  body: "Users and activity, every project's scans, failures, new CVEs and monthly cloud-scan quota over a date range, per-project activity, and the Teams webhook channels and scheduled digest.",
-                },
-                {
-                  href: "/admin/operations#scanner",
-                  label: "Operations",
-                  body: "Live queues and load, plus the scanner section: whether the engine is available, which binaries are published, and clone disk usage.",
-                },
-                {
-                  href: "/admin/ai-analytics",
-                  label: "AI Analytics",
-                  body: "Portal-wide AI spend, latency and error rates across every project.",
-                },
-                {
-                  href: "/settings/notifications",
-                  label: "Notifications & email",
-                  body: "Signup approval switch, which admins review signups, and the email templates — edit, reset, send yourself a test.",
-                },
-                {
-                  href: "/settings/general",
-                  label: "Workspace defaults",
-                  body: "Analysers, frameworks, retention — plus a scope map of every setting and who owns it.",
-                },
-              ].map((a) => (
-                <Link
-                  key={a.href}
-                  href={a.href}
-                  className="group block rounded-lg border border-border bg-card p-3.5 transition-colors hover:border-signal/50 hover:bg-accent/40"
-                >
-                  <p className="font-mono text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-                    {a.label}
-                  </p>
-                  <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{a.body}</p>
-                </Link>
-              ))}
-            </div>
-          </Section>
+          <RequireRole role="admin">
+            <Section
+              id="admin"
+              title="Admin-only controls"
+              icon={BookOpen}
+              lede="Anything that authorises spend or grants access is portal-admin only and has no project override. If a page below refuses to load its data or hides its controls for you, you are not an admin — that is the intended behaviour, not a bug."
+            >
+              <div className="grid gap-3 sm:grid-cols-2">
+                {[
+                  {
+                    href: "/admin/users",
+                    label: "Users",
+                    body: "Approve or decline pending signups (the applicant is emailed either way), promote, disable or delete. Role changes are recorded as privilege events.",
+                  },
+                  {
+                    href: "/admin/auto-fix-requests",
+                    label: "Project Requests",
+                    body: "Projects asking for extra Auto-Fix allowance. Granting quota is a spend decision.",
+                  },
+                  {
+                    href: "/admin/audit-log",
+                    label: "Audit Log",
+                    body: "Immutable. Bucketed into privilege / project / admin, with counts over the whole window.",
+                  },
+                  {
+                    href: "/admin/control-panel",
+                    label: "Control Panel",
+                    body: "Users and activity, every project's scans, failures, new CVEs and monthly cloud-scan quota over a date range, per-project activity, and the Teams webhook channels and scheduled digest.",
+                  },
+                  {
+                    href: "/admin/operations#scanner",
+                    label: "Operations",
+                    body: "Live queues and load, plus the scanner section: whether the engine is available, which binaries are published, and clone disk usage.",
+                  },
+                  {
+                    href: "/admin/ai-analytics",
+                    label: "AI Analytics",
+                    body: "Portal-wide AI spend, latency and error rates across every project.",
+                  },
+                  {
+                    href: "/settings/notifications",
+                    label: "Notifications & email",
+                    body: "Signup approval switch, which admins review signups, and the email templates — edit, reset, send yourself a test.",
+                  },
+                  {
+                    href: "/settings/general",
+                    label: "Workspace defaults",
+                    body: "Analysers, frameworks, retention — plus a scope map of every setting and who owns it.",
+                  },
+                ].map((a) => (
+                  <Link
+                    key={a.href}
+                    href={a.href}
+                    className="group block rounded-lg border border-border bg-card p-3.5 transition-colors hover:border-signal/50 hover:bg-accent/40"
+                  >
+                    <p className="font-mono text-[13px] font-semibold tracking-[-0.01em] text-foreground">
+                      {a.label}
+                    </p>
+                    <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{a.body}</p>
+                  </Link>
+                ))}
+              </div>
+            </Section>
+          </RequireRole>
 
           {/* ─────────────────────────── Gotchas ─────────────────────────── */}
           <Section

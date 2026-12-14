@@ -29,7 +29,15 @@ from app.models.project import Project
 from app.models.risk_acknowledgement import AckItem, AckRecipient, RiskAcknowledgementBatch
 from app.models.user import User
 from app.models.vulnerability import Vulnerability
-from app.services import audit_service, email_service, notification_service, pdf_report_service, workspace_settings_service
+from app.services import (
+    audit_service,
+    email_service,
+    finding_review_service,
+    notification_service,
+    pdf_report_service,
+    secret_redaction,
+    workspace_settings_service,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -464,4 +472,138 @@ def render_csv(items: list[AckItem]) -> bytes:
     writer.writerow([name for name, _ in _CSV_COLUMNS])
     for i in items:
         writer.writerow([_csv_cell(getattr(i, attr)) for _, attr in _CSV_COLUMNS])
+    return b"\xef\xbb\xbf" + out.getvalue().encode("utf-8")
+
+
+# --- member export (every project member, viewer and auditor) --------------------------------------------
+# One code path for the CSV and the PDF. Emails are masked, justifications are redacted for credential-shaped
+# strings and capped, there is no snippet column, and at most EXPORT_MAX_ROWS rows are written.
+
+EXPORT_MAX_ROWS = 2000
+EXPORT_CSV_JUSTIFICATION_CHARS = 2000
+EXPORT_REVIEW_STATUSES = ("accepted", "provisional", "in_review", "pending")
+_STATUS_LABELS = {
+    "pending": "Awaiting approval",
+    "provisional": "Auto-approved, awaiting admin review",
+    "in_review": "In review",
+    "accepted": "Accepted",
+}
+_ROLE_LABELS = {"owner": "Owner", "collaborator": "Collaborator", "viewer": "Viewer", "admin": "Portal admin"}
+
+
+def truncation_note(total: int) -> str:
+    return f"Showing the first {EXPORT_MAX_ROWS} of {total} risk acceptances."
+
+
+def _extension_label(review) -> str:
+    ext = review.extension
+    if ext is None:
+        return "none"
+    if ext.status == "pending":
+        return f"pending {ext.requested_days} days"
+    if ext.status == "approved":
+        return f"approved {ext.granted_days} days"
+    return "none"
+
+
+async def export_items(project_id: str, review_status: str = "all") -> tuple[list[AckItem], int]:
+    """The project's accepted-risk reviews as export rows (newest request first, capped at EXPORT_MAX_ROWS),
+    and how many there were in all."""
+    statuses = list(EXPORT_REVIEW_STATUSES) if review_status == "all" else [review_status]
+    query = Vulnerability.find(
+        {"project_id": project_id, "review.kind": "accepted_risk", "review.status": {"$in": statuses}}
+    )
+    total = await query.count()
+    rows = await query.sort("-review.requested_at").limit(EXPORT_MAX_ROWS).to_list()
+    names, roles = await finding_review_service.review_people(rows)
+    emails = await emails_for(
+        {v.review.requested_by_user_id for v in rows}
+        | {v.review.reviewed_by_user_id for v in rows if v.review.reviewed_by_user_id}
+    )
+    now = datetime.now(timezone.utc)
+    items: list[AckItem] = []
+    for v in rows:
+        r = v.review
+        end = as_utc(r.expires_at if r.exempt else r.requested_expires_at)
+        at_request = (r.severity_at_request or "").lower() or None
+        current = (v.current_severity or "").lower() or None
+        severity = at_request or current
+        if at_request and current and at_request != current and at_request != "unknown":
+            severity = f"{at_request} (now {current})"
+        requester = r.requested_by_user_id
+        approver = r.reviewed_by_user_id
+        items.append(
+            AckItem(
+                vulnerability_id=str(v.id),
+                fingerprint=v.fingerprint,
+                rule_id=v.current_rule_id,
+                rule_name=v.current_rule_name or v.current_rule_id,
+                severity=severity,
+                kind=v.current_kind,
+                file_path=r.file_path,
+                requested_by_user_id=requester,
+                requested_by_email=mask_email(emails[requester]) if requester in emails else None,
+                requested_by_name=names.get(requester),
+                requested_by_role=_ROLE_LABELS.get(roles.get((v.project_id, requester)) or "", "No longer a member"),
+                requested_at=as_utc(r.requested_at),
+                reviewed_by_user_id=approver,
+                reviewed_by_name=names.get(approver or ""),
+                reviewed_at=as_utc(r.reviewed_at),
+                comment=secret_redaction.redact(r.request_comment or "").strip(),
+                auto_accepted=(r.review_comment or "").startswith("Auto-accepted"),
+                status_label=_STATUS_LABELS.get(r.status, r.status),
+                due_date=as_utc(r.requested_expires_at),
+                accepted_until=as_utc(r.expires_at) if r.exempt else None,
+                days_remaining=(end - now).days if end else None,
+                extension_label=_extension_label(r),
+                first_seen_at=as_utc(v.first_seen_at),
+            )
+        )
+    return items, total
+
+
+_EXPORT_CSV_COLUMNS = [
+    ("Finding", "rule_name"),
+    ("Rule id", "rule_id"),
+    ("Severity", "severity"),
+    ("File", "file_path"),
+    ("Fingerprint", "fingerprint"),
+    ("Status", "status_label"),
+    ("Requested by", "requested_by_name"),
+    ("Requester email", "requested_by_email"),
+    ("Role", "requested_by_role"),
+    ("Requested at", "requested_at"),
+    ("Remediation due date", "due_date"),
+    ("Risk accepted until", "accepted_until"),
+    ("Days remaining", "days_remaining"),
+    ("Extension", "extension_label"),
+    ("Approved by", "reviewed_by_name"),
+    ("Approved at", "reviewed_at"),
+    ("Justification", "comment"),
+    ("First seen", "first_seen_at"),
+]
+
+
+def export_csv_header() -> list[str]:
+    return [name for name, _ in _EXPORT_CSV_COLUMNS]
+
+
+def render_export_csv(items: list[AckItem], total: int | None = None) -> bytes:
+    """The export as UTF-8 CSV with a BOM, formula-safe, justification capped, and a closing line naming the
+    truncation when `total` exceeds what was written."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(export_csv_header())
+    for i in items[:EXPORT_MAX_ROWS]:
+        cells = []
+        for _, attr in _EXPORT_CSV_COLUMNS:
+            value = getattr(i, attr)
+            if attr == "fingerprint":
+                value = (value or "")[:12]
+            elif attr == "comment":
+                value = (value or "")[:EXPORT_CSV_JUSTIFICATION_CHARS]
+            cells.append(_csv_cell(value))
+        writer.writerow(cells)
+    if total is not None and total > EXPORT_MAX_ROWS:
+        writer.writerow([truncation_note(total)])
     return b"\xef\xbb\xbf" + out.getvalue().encode("utf-8")

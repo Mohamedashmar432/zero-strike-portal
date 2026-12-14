@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Form, UploadFile
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Form, Query, UploadFile
 
 from app.core.deps import require_admin
 from app.models.scanner_binary import ScannerArch, ScannerOs
@@ -14,12 +16,14 @@ async def publish_binary(
     version: str = Form(...),
     os: ScannerOs = Form(...),
     arch: ScannerArch = Form(...),
+    # Whether this release makes an admin broadcast DRAFT (never a send): "auto" = a major or minor increase.
+    announce: Literal["auto", "always", "never"] = Query("auto"),
     user: User = Depends(require_admin),
 ):
     # Hand the UploadFile through unread — publish() streams it into GridFS. Reading it
     # whole here is what pushed the container over its memory limit during a release.
     doc = await download_service.publish(
-        version=version, os_=os, arch=arch, source=file, uploaded_by=str(user.id)
+        version=version, os_=os, arch=arch, source=file, uploaded_by=str(user.id), announce=announce
     )
     return {
         "version": doc.version,

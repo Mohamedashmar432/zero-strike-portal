@@ -68,6 +68,8 @@ def _to_response(
     scan: Scan,
     ai: ai_analysis_service.ScanAiStatus | None = None,
     severity: SeverityCounts | None = None,
+    *,
+    is_admin: bool = False,
 ) -> ScanResponse:
     return ScanResponse(
         id=str(scan.id),
@@ -91,6 +93,7 @@ def _to_response(
         started_at=scan.started_at,
         completed_at=scan.completed_at,
         error_message=scan.error_message,
+        admin_error_detail=scan.admin_error_detail if is_admin else None,
         stage=scan.stage,
         stage_started_at=scan.stage_started_at,
         created_at=scan.created_at,
@@ -220,7 +223,8 @@ async def list_scans(
     scans = await query.sort("-created_at").skip((page - 1) * page_size).limit(page_size).to_list()
     ai_status = await ai_analysis_service.latest_scan_ai_status([str(s.id) for s in scans])
     severity = await project_stats_service.get_severity_by_scan_ids([str(s.id) for s in scans])
-    items = [_to_response(s, ai_status.get(str(s.id)), severity.get(str(s.id))) for s in scans]
+    is_admin = user.role == "admin"
+    items = [_to_response(s, ai_status.get(str(s.id)), severity.get(str(s.id)), is_admin=is_admin) for s in scans]
     return Page(items=items, total=total, page=page, page_size=page_size)
 
 
@@ -233,7 +237,9 @@ async def get_scan(scan_id: str, user: User = Depends(get_current_user)):
     # severity tiles read zero for every scan while the findings table below them listed the
     # very findings they were counting.
     severity = await project_stats_service.get_severity_by_scan_ids([str(scan.id)])
-    return _to_response(scan, ai_status.get(str(scan.id)), severity.get(str(scan.id)))
+    return _to_response(
+        scan, ai_status.get(str(scan.id)), severity.get(str(scan.id)), is_admin=user.role == "admin"
+    )
 
 
 @router.delete("/scans/{scan_id}", status_code=status.HTTP_204_NO_CONTENT)

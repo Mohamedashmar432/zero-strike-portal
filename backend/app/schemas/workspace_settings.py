@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.core import email_templates
 from app.core.compliance_catalog import SUPPORTED_FRAMEWORK_KEYS
-from app.models.workspace_settings import AuditScope
+from app.models.workspace_settings import AuditScope, ReviewMode, RiskAcceptanceWindows
 
 _DOMAIN_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
 
@@ -58,8 +58,13 @@ def _validate_exclude_dirs(v: list[str] | None) -> list[str]:
 class WorkspaceSettingsResponse(BaseModel):
     default_report_template: str
     project_byok_enabled: bool
+    #: Derived, read-only (mode != "off"): kept so old clients and the admin MCP runtime-config read do not break.
     finding_review_required: bool
     risk_acceptance_review_required: bool
+    false_positive_review_mode: ReviewMode
+    risk_acceptance_review_mode: ReviewMode
+    risk_acceptance_max_days: int
+    risk_acceptance_windows: RiskAcceptanceWindows = RiskAcceptanceWindows()
     alert_emails_link_only: bool
     mfa_required_for_admins: bool
     user_mcp_enabled: bool = False
@@ -103,6 +108,16 @@ class EmailTemplateUpdateRequest(BaseModel):
     body: str | None = Field(default=None, max_length=email_templates.BODY_MAX)
 
 
+class RiskAcceptanceWindowsUpdate(BaseModel):
+    """Per-severity windows; each 1..365 (the cross-field rules against the maximum live in the router,
+    because the maximum may be in the same request or already stored)."""
+
+    critical: int = Field(ge=1, le=365)
+    high: int = Field(ge=1, le=365)
+    medium: int = Field(ge=1, le=365)
+    low: int = Field(ge=1, le=365)
+
+
 class WorkspaceSettingsUpdateRequest(BaseModel):
     """All fields optional — a PUT patches only what it sends (exclude_unset in the router).
 
@@ -129,9 +144,11 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     retention_scan_days: int | None = Field(default=None, ge=30, le=3650)
     retention_report_raw_days: int | None = Field(default=None, ge=30, le=3650)
     signup_requires_approval: bool | None = None
-    # Exemption policy, so admin-only with no project twin.
-    finding_review_required: bool | None = None
-    risk_acceptance_review_required: bool | None = None
+    # Exemption policy, so admin-only with no project twin. The old on/off booleans are no longer accepted.
+    false_positive_review_mode: ReviewMode | None = None
+    risk_acceptance_review_mode: ReviewMode | None = None
+    risk_acceptance_max_days: int | None = Field(default=None, ge=1, le=365)
+    risk_acceptance_windows: RiskAcceptanceWindowsUpdate | None = None
     # Privacy policy, admin-only; a project may only tighten it via /projects/{id}/policy.
     alert_emails_link_only: bool | None = None
     mfa_required_for_admins: bool | None = None

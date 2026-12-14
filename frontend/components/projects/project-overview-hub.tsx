@@ -105,6 +105,8 @@ export function ProjectOverviewHub({
   aiUsage,
   onNavigateTab,
 }: ProjectOverviewHubProps) {
+  // Viewers and auditors read audits but cannot start one (the POST is member-only), so no button is offered.
+  const canRunAudit = project.my_role !== "viewer" && project.my_role !== "auditor";
   // Newest audit for this project. `listProjectAudits` is already paginated
   // newest-first, so page 1 size 1 is the cheapest way to get "latest".
   const { data: audits, isLoading: auditsLoading } = useQuery({
@@ -476,14 +478,20 @@ export function ProjectOverviewHub({
             <EmptyState
               icon={ShieldCheck}
               title="No compliance audit yet"
-              description={`Run an audit to check this project against ${
-                frameworkTitles?.length ? frameworkTitles.join(" and ") : "the supported frameworks"
-              }. Results are computed from scanner findings, never estimated.`}
+              description={
+                canRunAudit
+                  ? `Run an audit to check this project against ${
+                      frameworkTitles?.length ? frameworkTitles.join(" and ") : "the supported frameworks"
+                    }. Results are computed from scanner findings, never estimated.`
+                  : "No compliance audit has been run yet."
+              }
               className="m-0"
               action={
-                <Button variant="outline" size="sm" onClick={() => onNavigateTab("compliance")}>
-                  Run an audit
-                </Button>
+                canRunAudit ? (
+                  <Button variant="outline" size="sm" onClick={() => onNavigateTab("compliance")}>
+                    Run an audit
+                  </Button>
+                ) : undefined
               }
             />
           ) : (

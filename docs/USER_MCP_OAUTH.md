@@ -52,7 +52,7 @@ the provider over Mongo; the SDK handles request validation, PKCE checks and the
   old refresh token revokes the whole grant. Both are bound to user, client, scopes and resource
   (RFC 8707; a token for another resource is refused). Token docs carry a TTL index.
 - **Scope** is a single `mcp:read`. All phase-2 tools are read-only except `mark_false_positive` (below), which
-  rides the same scope: there is no separate write scope yet, so connecting an app grants it.
+  rides the same scope (as does `request_risk_acceptance`): there is no separate write scope yet, so connecting an app grants it.
 - **Every request** re-checks that the user is active and approved. Project membership is checked
   **per tool call**, never baked into the token, so removing a member takes effect on the next call.
 - **Connected apps.** The Connected apps section of Settings > Integrations > AI agents (`/settings/integrations/mcp`; the old `/settings/connected-apps` redirects there) lists the user's grants (client
@@ -62,7 +62,7 @@ the provider over Mongo; the SDK handles request validation, PKCE checks and the
   needs a marker — add `"mcp app"` to `_PRIVILEGE_MARKERS`), and `MCP tool called` with the
   project id.
 
-## User tools (membership-scoped; read-only except `mark_false_positive`)
+## User tools (membership-scoped; read-only except `mark_false_positive` and `request_risk_acceptance`)
 
 Each tool takes ids and returns at most what the portal's own API returns to that user, using the
 same response shaping and redaction (secret-type findings must not reveal more than the
@@ -80,15 +80,30 @@ vulnerabilities page does). Lists default to 50 items, hard cap 200.
 | `get_compliance_audit` | One audit's control verdicts (failing first) |
 | `list_fix_proposals` | Auto-fix proposals and PR status for a scan |
 
+| `list_my_recent_scans(days, project_id, status, limit, offset)` | Scans across my projects for the last 1 to 15 days (`days` outside that is refused), newest first, with severity counts and `finding_count`; `limit` caps at 100, with `total` and `has_more` |
+| `get_risk_acceptance_terms(vulnerability_id)` | Severity, remediation window, due date (UTC), review mode, how much extra time could be asked for, `can_request`, and a 15-minute `terms_token` |
+| `request_risk_acceptance(vulnerability_id, terms_token, justification, developer_confirmed_due_date, needs_more_time, extension_days?, extension_justification?)` | **Write.** Requests accepted risk through `finding_review_service.request_review` (so the review mode applies). Any finding kind, project members except viewers |
 | `mark_false_positive(vulnerability_id, comment)` | **Write.** Requests a false-positive exemption on a code finding (id from `list_findings`, field `vulnerability_id`); a comment is required |
 
 `mark_false_positive` goes through `finding_review_service.request_review`, the same path as the
 portal's status route, so the workspace "Require admin review" setting applies: with it off (the
 default) the exemption is accepted at once and the next scan stops counting the finding; with it on
 the result is `review_status: "pending"` until an admin accepts. Any project member may call it, as
-on the REST route. Dependency (SCA) findings are refused (request accepted risk in the portal's Vulnerabilities page: accepted risk needs a longer written justification, at least 40 characters and 6 words, and has its own admin-review switch). It
+on the REST route. Dependency (SCA) findings are refused (use `get_risk_acceptance_terms` then `request_risk_acceptance`: accepted risk needs a longer written justification, at least 40 characters and 6 words, and has its own admin-review switch). It
 is registered with `readOnlyHint=False` and audited like every tool (`MCP tool called`, plus the
 `Finding Review Auto-Accepted` / `Requested` row).
+
+### Accept-risk protocol
+
+The agent must not decide for the developer. `get_risk_acceptance_terms` returns the due date and
+`agent_instructions` (show the date, ask whether more time is needed and why, ask for the remediation plan). The
+`terms_token` is a 15-minute JWT (`type=risk_terms`) bound to the user, the finding and the due date.
+`request_risk_acceptance` refuses, writing nothing, when: the caller is a non-member ("Vulnerability not found") or a
+viewer; the token is missing, expired or for another user or finding; the due date has since changed ("The terms
+changed"); `developer_confirmed_due_date` is not the due date; `needs_more_time` is true without both extension
+fields, or with no headroom; or false with either extension field. `needs_more_time` has no default, so the schema
+requires it. Justification length, an already-open request and the workspace maximum are enforced by
+`request_review` and come back as the tool error. The token never appears in the audit row.
 
 A non-member asking for a project, scan or finding gets the same "not found" as a missing id, so
 ids cannot be probed.

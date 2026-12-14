@@ -163,6 +163,27 @@ def test_a_failing_smtp_send_logs_at_error_without_the_recipient_and_still_raise
     import pytest
     import structlog
 
+    class _Broken(_FakeSMTP):
+        def sendmail(self, from_addr, to_addrs, message):
+            raise smtplib.SMTPServerDisconnected("connection lost")
+
+    monkeypatch.setattr(email_service.settings, "smtp_host", "smtp.example.invalid")
+    monkeypatch.setattr(email_service.smtplib, "SMTP", _Broken)
+    with structlog.testing.capture_logs() as logs, pytest.raises(smtplib.SMTPServerDisconnected):
+        email_service.send_email("someone@example.com", "Subject", "body")
+    (entry,) = [e for e in logs if e["event"] == "SMTP send failed"]
+    assert entry["log_level"] == "error" and entry["error_type"] == "SMTPServerDisconnected"
+    assert "someone@example.com" not in str(entry) and "exc_info" not in entry
+
+
+def test_a_refused_recipient_is_logged_as_a_warning_so_it_does_not_page_developers(monkeypatch):
+    """One bad mailbox is that address's problem, not a portal fault: WARNING (not ERROR), so it does
+    not become a `portal.error` alert. It still raises, so the caller knows this send did not go."""
+    import smtplib
+
+    import pytest
+    import structlog
+
     class _Refusing(_FakeSMTP):
         def sendmail(self, from_addr, to_addrs, message):
             raise smtplib.SMTPRecipientsRefused({to_addrs[0]: (550, b"no such user")})
@@ -172,8 +193,8 @@ def test_a_failing_smtp_send_logs_at_error_without_the_recipient_and_still_raise
     with structlog.testing.capture_logs() as logs, pytest.raises(smtplib.SMTPRecipientsRefused):
         email_service.send_email("someone@example.com", "Subject", "body")
     (entry,) = [e for e in logs if e["event"] == "SMTP send failed"]
-    assert entry["log_level"] == "error" and entry["error_type"] == "SMTPRecipientsRefused"
-    assert "someone@example.com" not in str(entry) and "exc_info" not in entry
+    assert entry["log_level"] == "warning" and entry["error_type"] == "SMTPRecipientsRefused"
+    assert "someone@example.com" not in str(entry)
 
 
 def test_an_unset_smtp_host_stays_a_warning_not_an_error(monkeypatch):

@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { CopyCommand } from "@/components/common/copy-command";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError, retryUnlessForbiddenOrMissing } from "@/lib/api/client";
@@ -46,7 +46,7 @@ function ExpirySelect({ id, value, onChange }: { id: string; value: number; onCh
 function RevealTokenDialog({ token, onClose }: { token: McpTokenCreated | null; onClose: () => void }) {
   return (
     <Dialog open={token !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>Copy this token now</DialogTitle>
           <DialogDescription>
@@ -54,21 +54,23 @@ function RevealTokenDialog({ token, onClose }: { token: McpTokenCreated | null; 
             until it expires or is revoked.
           </DialogDescription>
         </DialogHeader>
-        {token && (
-          <div className="min-w-0 space-y-4">
-            <div className="space-y-1.5">
-              <p className="text-xs font-semibold">Token</p>
-              <CopyCommand wrap>{token.raw_token}</CopyCommand>
+        <DialogBody>
+          {token && (
+            <div className="min-w-0 space-y-4">
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold">Token</p>
+                <CopyCommand wrap>{token.raw_token}</CopyCommand>
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold">Connect Claude Code</p>
+                <p className="text-xs text-muted-foreground">
+                  Saved for your user, so it works from any folder. Run it once, then restart the editor session.
+                </p>
+                <CopyCommand wrap>{mcpAddCommand(mcpServerOrigin(), token.raw_token)}</CopyCommand>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <p className="text-xs font-semibold">Connect Claude Code</p>
-              <p className="text-xs text-muted-foreground">
-                Saved for your user, so it works from any folder. Run it once, then restart the editor session.
-              </p>
-              <CopyCommand wrap>{mcpAddCommand(mcpServerOrigin(), token.raw_token)}</CopyCommand>
-            </div>
-          </div>
-        )}
+          )}
+        </DialogBody>
         <DialogFooter>
           <Button onClick={onClose}>I&apos;ve copied it</Button>
         </DialogFooter>
@@ -101,16 +103,18 @@ function RenameTokenDialog({ token, onClose }: { token: McpToken | null; onClose
 
   return (
     <Dialog open={token !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent size="md">
         <form onSubmit={submit} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>Edit MCP token</DialogTitle>
             <DialogDescription>Only the label changes. The secret and its expiry stay as they are.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor="mcp-rename">Label</Label>
-            <Input id="mcp-rename" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} />
-          </div>
+          <DialogBody>
+            <div className="space-y-2">
+              <Label htmlFor="mcp-rename">Label</Label>
+              <Input id="mcp-rename" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} />
+            </div>
+          </DialogBody>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
@@ -164,7 +168,7 @@ function ReissueTokenDialog({
 
   return (
     <Dialog open={token !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Reconnect with a new token</DialogTitle>
           <DialogDescription>
@@ -173,12 +177,14 @@ function ReissueTokenDialog({
               : "This token has ended. A new one is issued under the same label."}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-2">
-          <Label htmlFor="mcp-reissue-days">Expires in</Label>
-          <div>
-            <ExpirySelect id="mcp-reissue-days" value={days} onChange={setDays} />
+        <DialogBody>
+          <div className="space-y-2">
+            <Label htmlFor="mcp-reissue-days">Expires in</Label>
+            <div>
+              <ExpirySelect id="mcp-reissue-days" value={days} onChange={setDays} />
+            </div>
           </div>
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel

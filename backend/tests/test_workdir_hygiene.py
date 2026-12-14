@@ -172,7 +172,10 @@ def test_preflight_below_threshold_fails_the_scan_readably_without_cloning(clien
 
     scan = asyncio.run(run())
     assert scan.status == "failed"
-    assert "low on disk space" in scan.error_message and "not a problem with your repository" in scan.error_message
+    # A portal-side failure: project members get the generic portal-side message (no infrastructure detail),
+    # the raw cause is kept for portal admins on admin_error_detail.
+    assert scan.error_message == css.PORTAL_FAILURE_MESSAGE
+    assert "low on disk space" in (scan.admin_error_detail or "")
     assert git_calls == []  # refused before any clone
     assert scan.stage == "cloning"  # not "validating", whose label blames the repository URL
     assert [p for p in tmp_path.iterdir() if p.name.startswith("zs-clone-")] == []

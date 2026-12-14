@@ -194,9 +194,9 @@ async def _send_template(
         ws = await workspace_settings_service.get_workspace_settings()
         subject, text, html = email_templates.render(key, ws.email_templates, values)
         await asyncio.to_thread(email_service.send_email, to, subject, text, html)
-    except Exception:
+    except Exception as exc:
         logger.exception("signup email failed", template=key)
-        await notification_service.report_email_failure(context)
+        await notification_service.report_email_failure(context, exc)
 
 
 async def send_welcome_email(user: User) -> None:
@@ -479,7 +479,7 @@ async def _issue_and_send_reset(user: User) -> None:
             target_id=str(user.id),
             metadata={"error": type(exc).__name__},
         )
-        await notification_service.report_email_failure("password reset")
+        await notification_service.report_email_failure("password reset", exc)
 
 
 async def reset_password(token: str, new_password: str) -> User:

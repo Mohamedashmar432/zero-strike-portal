@@ -28,6 +28,8 @@ const KIND_LABELS: Record<string, string> = {
 const REVIEW_LABELS: Record<string, string> = {
   none: "No review",
   pending: "Pending",
+  provisional: "Auto-approved",
+  in_review: "In review",
   accepted: "Accepted",
   rejected: "Rejected",
   revoked: "Revoked",

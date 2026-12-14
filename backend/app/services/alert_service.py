@@ -233,16 +233,25 @@ async def _safe_emails(
         for address in addresses:
             try:
                 email_service.send_email(address, subject, plain, html, attachments=[pdf] if pdf else None)
-            except Exception:
+            except Exception as exc:
                 failed += 1
+                transport_errors.append(exc)
                 logger.warning("alert email failed", exc_info=True)
         return failed
 
+    transport_errors: list[BaseException] = []
     failed = len(addresses)
     try:
         failed = await asyncio.to_thread(_send)
     except Exception:
         logger.exception("alert email batch failed")
+    # A project mailbox that cannot be reached is still the portal's outbound mail failing. Admins only,
+    # and report_email_failure ignores a lone refused recipient and rate-limits to once an hour.
+    first_transport = next((e for e in transport_errors if not email_service.is_recipient_refusal(e)), None)
+    if first_transport is not None:
+        from app.services import notification_service
+
+        await notification_service.report_email_failure("project alert", first_transport)
     await _audit(
         "Alert Sent" if failed < len(addresses) else "Alert Failed",
         project_id,

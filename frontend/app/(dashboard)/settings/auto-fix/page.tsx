@@ -5,8 +5,6 @@ import { CheckCircle2, Settings2, ShieldCheck, Wand2, XCircle } from "lucide-rea
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
-import { RequireRole } from "@/components/auth/require-role";
-import { EmptyState } from "@/components/common/empty-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,7 +18,6 @@ import {
 } from "@/lib/api/auto-fix";
 import { ApiError } from "@/lib/api/client";
 import { queryKeys } from "@/lib/api/query-keys";
-import { useHasRole } from "@/lib/hooks/use-has-role";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 
@@ -192,7 +189,6 @@ function AutoFixPolicyCard() {
 }
 
 export default function AutoFixSettingsPage() {
-  const isAdmin = useHasRole("admin");
   // Portal-level page, so no project scope. Must be wrapped, not passed bare: TanStack calls the
   // queryFn with its context object, which would arrive as the projectId argument.
   const { data: aiStatus } = useQuery({
@@ -223,16 +219,7 @@ export default function AutoFixSettingsPage() {
         </AlertDescription>
       </Alert>
 
-      <RequireRole role="admin">
-        <AutoFixPolicyCard />
-      </RequireRole>
-      {!isAdmin && (
-        <EmptyState
-          icon={Settings2}
-          title="Admins only"
-          description="Only admins can change Auto-Fix policy."
-        />
-      )}
+      <AutoFixPolicyCard />
 
       <Card>
         <CardHeader>

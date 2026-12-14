@@ -442,7 +442,7 @@ async def _claim_alert(
         {
             "project_id": project_id,
             "fingerprint": adv_core.sca_fingerprint(dep.ecosystem, dep.package, advisory.id),
-            "review.status": "accepted",
+            "review.exempt": True,
         }
     ):
         return None

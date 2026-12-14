@@ -2,13 +2,25 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from beanie import Document
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 ReportTemplate = Literal["standard", "executive"]
 # Lowest advisory severity that raises a live dependency alert (an admin can also turn them off outright
 # with `live_alerts_enabled`, so "off" is only a project-level choice).
 LiveAlertSeverity = Literal["critical", "high", "medium"]
 AuditScope = Literal["latest", "history"]
+ReviewMode = Literal["post_review", "pre_approval", "off"]
+
+
+class RiskAcceptanceWindows(BaseModel):
+    """Remediation window in days by finding severity, fixed at request time. Defaults follow CISA BOD 19-02
+    (critical 15, high 30) and FedRAMP's legacy POA&M timeframes (moderate 90, low 180); info and unknown
+    severities use `low`. Admin-editable policy, each 1..365 and none above `risk_acceptance_max_days`."""
+
+    critical: int = 15
+    high: int = 30
+    medium: int = 90
+    low: int = 180
 
 
 class WorkspaceSettings(Document):
@@ -53,6 +65,23 @@ class WorkspaceSettings(Document):
     # Marker for finding_review_service.migrate_review_defaults_v2: the one-time flip of both switches
     # from the old default (off) to on for existing workspaces. Absent on stored documents until it runs.
     review_defaults_v2_applied: bool = False
+
+    # Review modes (docs/RISK_ETA_REVIEW_THREAD_NOTIFICATIONS_PLAN.md) replace the two switches above, which
+    # stay stored only so migrate_review_modes_v3 can read them; nothing else does. post_review: the request is
+    # exempt at once (status "provisional") and an admin confirms after the fact. pre_approval: it waits as
+    # "pending" and blocks CI until an admin decides. off: it is its own acceptance. Admin-only, no project
+    # twin; changing a mode never rewrites existing reviews.
+    false_positive_review_mode: ReviewMode = "post_review"
+    risk_acceptance_review_mode: ReviewMode = "pre_approval"
+    # No single grant (initial window or extension) may end more than this many days from now (1..365).
+    # New-workspace default 180; a stored value is never raised. Lowering it never touches existing rows.
+    risk_acceptance_max_days: int = 180
+    risk_acceptance_windows: RiskAcceptanceWindows = Field(default_factory=RiskAcceptanceWindows)
+    # Markers for finding_review_service.migrate_risk_windows_v1 / migrate_risk_eta_backfill_v1.
+    risk_windows_v1_applied: bool = False
+    risk_eta_backfill_v1_at: datetime | None = None
+    # Marker for finding_review_service.migrate_review_modes_v3.
+    review_modes_v3_applied: bool = False
 
     # Privacy: when True, alert and risk-acknowledgement emails carry a portal link and never a PDF/CSV
     # attachment (so no report content reaches the SMTP provider). Admin-only; a project may only tighten

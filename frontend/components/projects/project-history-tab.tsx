@@ -24,6 +24,8 @@ import { ScanStatusBadge } from "@/components/scans/scan-status-badge";
 import { SeverityCountPills } from "@/components/severity/severity-count-pills";
 import { shortSha } from "@/lib/api/project-repos";
 import { formatRelativeTime, parseApiDate } from "@/lib/utils";
+import { MONTH_RE, periodBounds, thisMonth, todayDay, type PeriodMode } from "@/lib/scan-history-period";
+import type { ScanStatus, ScanType } from "@/lib/api/scans";
 
 const ALL = "__all__";
 
@@ -43,11 +45,23 @@ function flatten(activity: ProjectScanActivity): FlatScan[] {
 
 const PAGE_SIZE = 25;
 
-// A date-input value (YYYY-MM-DD) as the ISO instant of local midnight, plus `addDays`.
-function localMidnightIso(day: string, addDays = 0) {
-  const [y, m, d] = day.split("-").map(Number);
-  return new Date(y, m - 1, d + addDays).toISOString();
-}
+const STATUS_OPTIONS: { value: ScanStatus; label: string }[] = [
+  { value: "queued", label: "Queued" },
+  { value: "pending", label: "Pending" },
+  { value: "running", label: "Running" },
+  { value: "completed", label: "Completed" },
+  { value: "failed", label: "Failed" },
+];
+const TYPE_OPTIONS: { value: ScanType; label: string }[] = [
+  { value: "cloud", label: "Cloud" },
+  { value: "cicd", label: "CI/CD" },
+];
+const PERIOD_OPTIONS: { value: PeriodMode; label: string }[] = [
+  { value: "all", label: "All time" },
+  { value: "day", label: "Day" },
+  { value: "month", label: "Month" },
+  { value: "range", label: "Range" },
+];
 
 function monthKey(iso: string) {
   const d = parseApiDate(iso);
@@ -121,8 +135,13 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
   });
   const [trendScope, setTrendScope] = useState<string>(ALL);
   const [listRepo, setListRepo] = useState<string>(ALL);
+  const [period, setPeriod] = useState<PeriodMode>("all");
+  const [day, setDay] = useState("");
+  const [month, setMonth] = useState("");
   const [fromDay, setFromDay] = useState("");
   const [toDay, setToDay] = useState("");
+  const [status, setStatus] = useState<ScanStatus | typeof ALL>(ALL);
+  const [scanType, setScanType] = useState<ScanType | typeof ALL>(ALL);
   const [page, setPage] = useState(1);
 
   const allScans = useMemo(() => (activity ? flatten(activity) : []), [activity]);
@@ -135,8 +154,9 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
 
   const historyParams = {
     repoId: listRepo === ALL ? undefined : listRepo === "" ? "unlinked" : listRepo,
-    since: fromDay ? localMidnightIso(fromDay) : undefined,
-    until: toDay ? localMidnightIso(toDay, 1) : undefined, // exclusive, so include the whole "to" day
+    ...periodBounds(period, { day, month, from: fromDay, to: toDay }), // until is exclusive
+    status: status === ALL ? undefined : status,
+    scanType: scanType === ALL ? undefined : scanType,
     page,
     pageSize: PAGE_SIZE,
   };
@@ -151,7 +171,24 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
   );
   const total = history?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const filtered = listRepo !== ALL || !!fromDay || !!toDay;
+  const filtered =
+    listRepo !== ALL || period !== "all" || status !== ALL || scanType !== ALL;
+  const monthInvalid = period === "month" && month !== "" && !MONTH_RE.test(month);
+
+  const changePeriod = (next: PeriodMode) => {
+    setPeriod(next);
+    setDay(next === "day" ? todayDay() : "");
+    setMonth(next === "month" ? thisMonth() : "");
+    setFromDay("");
+    setToDay("");
+    setPage(1);
+  };
+  const resetFilters = () => {
+    setListRepo(ALL);
+    setStatus(ALL);
+    setScanType(ALL);
+    changePeriod("all");
+  };
 
   if (isLoading) return <Skeleton className="h-64 w-full" />;
   if (!activity || activity.repos.length === 0) {
@@ -206,16 +243,16 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
 
       {/* ---- Scan history (git-tree timeline) ---- */}
       <Card>
-        <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle className="text-sm font-normal text-muted-foreground">
+        <CardHeader className="flex flex-col items-start gap-3 space-y-0">
+          <CardTitle className="shrink-0 text-sm font-normal text-muted-foreground">
             Scan history
             <span className="ml-2 font-mono text-foreground" aria-live="polite">
               {history ? `${total} ${total === 1 ? "scan" : "scans"}${filtered ? " match" : ""}` : ""}
             </span>
           </CardTitle>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Select value={listRepo} onValueChange={(v) => { setListRepo(v ?? ALL); setPage(1); }}>
-              <SelectTrigger size="sm" className="w-full sm:w-48">
+              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label="Repository">
                 <SelectValue>{listRepo === ALL ? "All repositories" : labelFor(listRepo)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -227,19 +264,72 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
                 ))}
               </SelectContent>
             </Select>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              From
-              <Input type="date" className="h-8 w-36" value={fromDay} max={toDay || undefined}
-                onChange={(e) => { setFromDay(e.target.value); setPage(1); }} />
-            </label>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              To
-              <Input type="date" className="h-8 w-36" value={toDay} min={fromDay || undefined}
-                onChange={(e) => { setToDay(e.target.value); setPage(1); }} />
-            </label>
-            {(fromDay || toDay) && (
-              <Button variant="ghost" size="sm" onClick={() => { setFromDay(""); setToDay(""); setPage(1); }}>
-                Clear dates
+            <div role="radiogroup" aria-label="Period" className="flex gap-1 rounded-md bg-muted p-1">
+              {PERIOD_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={period === o.value}
+                  onClick={() => changePeriod(o.value)}
+                  className={`h-6 rounded px-2.5 text-xs ${
+                    period === o.value ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            {period === "day" && (
+              <Input type="date" aria-label="Day" className="h-8 w-36" value={day} max={todayDay()}
+                onChange={(e) => { setDay(e.target.value); setPage(1); }} />
+            )}
+            {period === "month" && (
+              <>
+                <Input type="month" aria-label="Month" className="h-8 w-36" value={month} max={thisMonth()}
+                  onChange={(e) => { setMonth(e.target.value); setPage(1); }} />
+                {monthInvalid && <span role="alert" className="text-xs text-destructive">Use YYYY-MM.</span>}
+              </>
+            )}
+            {period === "range" && (
+              <>
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  From
+                  <Input type="date" aria-label="From date" className="h-8 w-32" value={fromDay} max={toDay || undefined}
+                    onChange={(e) => { setFromDay(e.target.value); setPage(1); }} />
+                </label>
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  To
+                  <Input type="date" aria-label="To date" className="h-8 w-32" value={toDay} min={fromDay || undefined}
+                    onChange={(e) => { setToDay(e.target.value); setPage(1); }} />
+                </label>
+              </>
+            )}
+            <Select value={status} onValueChange={(v) => { setStatus((v ?? ALL) as ScanStatus | typeof ALL); setPage(1); }}>
+              <SelectTrigger size="sm" className="w-full sm:w-32" aria-label="Status">
+                <SelectValue>{status === ALL ? "All statuses" : STATUS_OPTIONS.find((o) => o.value === status)?.label}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>All statuses</SelectItem>
+                {STATUS_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={scanType} onValueChange={(v) => { setScanType((v ?? ALL) as ScanType | typeof ALL); setPage(1); }}>
+              <SelectTrigger size="sm" className="w-full sm:w-28" aria-label="Type">
+                <SelectValue>{scanType === ALL ? "All types" : TYPE_OPTIONS.find((o) => o.value === scanType)?.label}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>All types</SelectItem>
+                {TYPE_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {filtered && (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                Reset
               </Button>
             )}
           </div>
@@ -257,7 +347,8 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
                 // A month tag is emitted whenever the month changes going down the list (only in
                 // the "All months" view — a single-month filter needs no dividers).
                 const showMonth =
-                  i === 0 || monthKey(scan.created_at) !== monthKey(listScans[i - 1].created_at);
+                  period !== "day" && period !== "month" &&
+                  (i === 0 || monthKey(scan.created_at) !== monthKey(listScans[i - 1].created_at));
                 return (
                   <Fragment key={scan.scan_id}>
                     {showMonth && (

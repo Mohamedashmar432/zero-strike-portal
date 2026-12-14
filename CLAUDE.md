@@ -204,23 +204,87 @@ deterministic when no AI provider is active — the verdicts are identical eithe
 explicit `depth: "with_ai_narrative"` still 409s.
 
 **Finding review: admin-accepted CI exemptions** (`services/finding_review_service.py`,
-`routers/finding_reviews.py`; see `docs/FINDING_REVIEW.md`): a member's false positive (code
-findings only) or accepted risk (any finding kind; comment of 40+ chars, `validate_risk_comment`) is a *request*
-on `Vulnerability.review`. Whether it needs an admin is a per-kind workspace toggle, both admin-only, no project
-twin, default **on**: `finding_review_required` for false positives, `risk_acceptance_review_required` for accepted
-risk (existing workspaces are flipped on once by the startup migration `migrate_review_defaults_v2`, which keeps a flag an
-admin explicitly set to false per the audit log). An admin cannot approve their own request (403) unless they are the
-only active admin (audited `self_approved`). An accepted risk expires after 90 days by default (`expires_at`,
-`risk_acceptance_default_expiry_days`, `decide` takes `expires_in_days` 1-365): `expire_accepted_risks()` sets the review
-to status `expired`, keeps `reviewed_at`, and reopens the finding like a revoke; false positives never expire and rows
-accepted before expiry existed have none. Off, `request_review` accepts it immediately ("Auto-accepted: admin review is off", audit
-`Finding Review Auto-Accepted`) through the same `_apply_acceptance` helper `decide` uses; on, it changes nothing
-until a portal admin accepts it. Flipping a flag never touches pending or accepted rows. An admin can revoke either
-way, and a finding with an accepted review cannot be reopened by status change (409) until revoked. Approval
-notifies the requester in-app only, never by email.
+`services/review_thread_service.py`, `routers/finding_reviews.py`, `routers/review_threads.py`; see
+`docs/FINDING_REVIEW.md`): a member's false positive (code findings only) or accepted risk (any finding kind; comment of
+40+ chars, `validate_risk_comment`) is a *request* on `Vulnerability.review`. What it becomes is a per-kind workspace
+**review mode** (`false_positive_review_mode` default `post_review`, `risk_acceptance_review_mode` default
+`pre_approval`; both admin-only, no project twin; they replaced the old `finding_review_required` /
+`risk_acceptance_review_required` booleans, which stay stored only for the migration and are served as derived
+read-only values): `post_review` -> status `provisional` (auto-approved, exempt at once, an admin confirms later),
+`pre_approval` -> `pending` (blocks until an admin decides), `off` -> `accepted` ("Auto-accepted: admin review is
+off", audit `Finding Review Auto-Accepted`). Statuses are `pending, provisional, in_review, accepted, rejected, revoked,
+expired`; `OPEN_REVIEW_STATUSES` is the first three. **`review.exempt` is the only exemption signal** and
+`_set_state` the only in-memory writer of status plus exempt: `provisional`, an `in_review` that came from
+`provisional` (`queried_from`) and `accepted` are exempt, `pending` and an `in_review` from `pending` are not. Every
+exemption consumer (scanner create-scan, ingest suppression, live-alert suppression, retention, digest, the triage 409
+on reopening) reads `exempt`, never a status list. Transitions that depend on current state go through
+`finding_review_service.claim`, a conditional update on (`review.id`, `review.status`); the loser gets a 409 "This
+review changed while you were writing". A new request while one is open (`pending`/`provisional`/`in_review`) is a 409
+("Add to its conversation instead"), while `accepted` a 409 "already exempted"; only a closed review (rejected,
+revoked, expired) can be asked again, with a new `review.id`. An admin cannot approve their own request (403) unless
+they are the only active admin (audited `self_approved`); deciding works from any open status, rejecting an exempt one
+(provisional, or in_review from provisional) reopens the finding, and an admin can revoke an `accepted` one. A finding
+with an exempt review cannot be moved to open/in_progress (409) until an admin rejects or revokes.
+**Risk remediation windows and extensions** (`docs/RISK_ACCEPTANCE_WINDOWS.md`; user-facing words are "Remediation due date",
+"Risk accepted until" and "Request more time", while wire fields and audit action names keep `requested_expires_at`,
+`expires_at`, `Finding Review ETA ...`): the requester no longer chooses a duration. `request_review` sets
+`requested_expires_at = now + workspace_settings_service.risk_window_days(severity)` and snapshots `severity_at_request` and
+`window_days` (never re-derived). Windows are admin-only workspace policy, no project twin: `WorkspaceSettings.
+risk_acceptance_windows` critical 15, high 30, medium 90, low 180 (info and unknown use low), each 1..365, each <=
+`risk_acceptance_max_days`, non-decreasing by severity (422s in `routers/workspace_settings.py`). Sourcing, to keep honest:
+CISA BOD 19-02 (15/30) and BOD 22-01 are revoked by BOD 26-04 of 2026-06-10, which prioritises by exposure, KEV, exploit and
+impact rather than fixed days, so 15 and 30 are kept as recognised benchmarks, not a current federal mandate; 90 and 180
+come from FedRAMP legacy POA&M guidance. `risk_acceptance_max_days` (new-workspace default 180, a stored value is never
+raised) is the cap on any single grant: no initial window or extension may end more than N days from now. A client still
+sending `risk_expiry_days` gets a 422. The exempt end date `expires_at` equals the due date from the moment the risk is
+exempt; an admin can **shorten** it (`decide` with `expires_in_days`, or `POST /admin/finding-reviews/{id}/expiry`), and more
+time is only ever a decided **extension**: `review.extension` (+ `extension_history`), at most **3 approved**, one pending at
+a time, asked at request time (`extension_days` + `extension_justification`, both or neither) or later via
+`POST /projects/{pid}/vulnerabilities/{vid}/review/extension` (`require_member`, then requester, project owner or admin),
+decided in the admin queue (`POST /admin/finding-reviews/{id}/extension/decide`, or in `decide` with `extension_decision`).
+An admin may grant **fewer days than asked, never more** (422), rejecting needs a comment, self-approval is 403 unless the
+only active admin. A **pending extension never extends CI exemption**: `expires_at` moves only on approval, and a risk that
+expires with one pending lapses it (`extension.status = lapsed`). `needs_action` includes `extension.status == pending`;
+`extension_pending` and `ending_soon` (`within_days` 1-60, default 14, 500 rows, adds `ending_by_date`) are pseudo-statuses
+kept out of `_STATUSES`. `POST /admin/finding-reviews/bulk-extend` (max 100 ids, 1-365 days, comment) checks each row alone and
+audits each (`Finding Review ETA Extended`, `bulk`). Startup migrations: `migrate_risk_windows_v1` stores windows clamped to a
+stored max below a default (never raises it) and tells admins; `migrate_risk_eta_backfill_v1` gives every exempt risk with
+no `expires_at` (and every open not-yet-exempt risk with no due date) an end of **deploy time + 14 days**, not original
+acceptance + 14 (that would expire most legacy rows on deploy day), conditioned on the null field, marker
+`risk_eta_backfill_v1_at` set last, one audit row per row, grouped `finding.risk_eta_set` notices to requesters and owners and
+one admin notice linking `ending_soon`. False positives never expire. `finding_review_service.tick()`
+rides the scan queue's `poll_loop` every tick (not only at startup): `expire_accepted_risks` lapses every exempt risk past
+`expires_at` (status `expired`, finding reopened, requester and project owners told, audit actor `system`) and a
+not-yet-exempt risk past its `requested_expires_at` (`before_decision`, nothing to reopen); `warn_expiring_risks` sends
+`finding.risk_expiring` at 7 and 1 day via an atomic `$addToSet` claim on `review.expiry_warnings` (a risk granted for
+under 7 days gets only the 1-day warning, under a day none). `accepted_exemptions()` still expires first and its wire
+contract is unchanged. **Risk acceptance export** (`GET /projects/{pid}/risk-acceptances/report.pdf|csv`, `review_status`
+all|accepted|provisional|in_review|pending): `require_member_or_auditor`, so every member, viewer and auditor, audited as
+`Risk Acceptance Report Exported`; requester email masked, justification through `secret_redaction.redact` (CSV 2000 chars,
+PDF 1000), no snippet column, 2000 rows with a stated truncation note. The batch routes under `/risk-acknowledgements`
+stay admin-only.
+**Conversation**: an admin's message on an open request is a *question* (`review_thread_service.post`): it moves
+`pending`/`provisional` to `in_review` (`awaiting="requester"`; exemption state unchanged), the requester's reply sets
+`awaiting="admin"`. Messages are in the separate, insert-only `review_messages` collection (no edit or delete route, 200
+per review, 4000 chars, purged with the project); only the requester (posting as `requester`, even if also an admin) and
+portal admins post, and every project member including viewers reads (`GET .../review/thread` returns `can_post` and
+`post_as` computed with the same rules as POST; `POST .../review/messages` is `require_member`, so viewers are refused
+by default). Posting to an `accepted` review is a 409 ("Revoke it to reopen the question"), to a closed one "closed".
+Notification bodies for query/reply carry rule and file only, never the message text. The admin queue's default
+`status=needs_action` is a pseudo-status (pending, provisional, or in_review awaiting admin) handled in the router and
+deliberately **not** in `_STATUSES`, which the admin MCP queries straight into Mongo; `pending_count` (the nav badge)
+is that total and the response adds `counts`. Startup migrations, in order after the v2 ones: `migrate_review_modes_v3`
+(marker `review_modes_v3_applied`) maps `finding_review_required` true -> false positives `post_review` and false ->
+`off`, `risk_acceptance_review_required` true -> `pre_approval`, false -> `off`, audits `Workspace Settings Migrated` and
+notifies admins when FPs became `post_review` -- note this **loosens** an existing "required" false-positive workspace
+to auto-approve-then-review, which is why it is audited and announced; `migrate_review_fields_v3` gives every existing
+review an `id`, `exempt = (status == "accepted")` and zeroed counters (pending rows stay pending; a mode change never
+rewrites rows). `migrate_review_defaults_v2` (still run first, keeps a flag an admin explicitly set to false per the
+audit log) feeds it. Off, `request_review` accepts immediately through the same `_exemption_fields` helper `decide` uses.
+Approval notifies the requester in-app only, never by email.
 **Risk acknowledgement** (`services/risk_acknowledgement_service.py`, `routers/risk_acknowledgements.py`; see
 `docs/RISK_ACCEPT_REVIEW_AND_VULN_REDESIGN.md`): an admin, never automatically, can email the project owner plus up
-to 10 extra addresses a PDF/CSV of the accepted risks. A `RiskAcknowledgementBatch` snapshots the findings; the
+to 10 extra addresses a PDF/CSV of the accepted risks (only admin-confirmed `accepted` ones, never `provisional` or in review). A `RiskAcknowledgementBatch` snapshots the findings; the
 recipient token is sha256-hashed, single-use, travels in the URL fragment, and the awaited send records a real
 per-recipient `delivery` (`not_configured` when `smtp_host` is unset; the UI says "sent" only for `sent`). An
 acknowledgement counts only while the review's `reviewed_at` is unchanged, so revoke-and-reaccept supersedes it.
@@ -256,6 +320,43 @@ raises: the scan, audit or fix that triggered it must complete whether or not an
 Emission sites sit alongside existing `audit_service.record` calls. Email routes through
 `email_service`, which no-ops while `smtp_host` is unset (the default everywhere today) — the
 notifications page says so rather than implying mail is going out.
+**Notification center** (`docs/NOTIFICATION_CENTER.md`): the bell popup is gone; the bell is a link to the
+`/notifications` page, whose tabs are Project, Portal updates and Scanner updates. A tab is the event's required
+`category` in the catalog (`project|portal|scanner`), *derived from the event key at read time, never stored*, so legacy
+rows classify without a backfill and a key that left the catalog lands in `portal`. `audience` gained `"all"` (every
+active, approved user), but **`notify()` refuses an `all` event** (ERROR log, returns 0): only `broadcast_service` delivers
+them, after an admin approves. `always_in_app` events (`finding.review_query`, `finding.risk_expiring`,
+`finding.risk_eta_set`, `portal.announcement`, `scanner.version_published`) bypass a stored in-app preference in `wants()`
+(email still honours preference), because a saved preference list otherwise leaves any new key off. **Portal health is
+admin-only**: events carry `portal_health` and a test asserts `portal_health -> audience == "admin"` (SMTP, scanner binary
+and downloads, advisory feed, unhandled errors, and the new `scan.portal_failure`). `scan.failed` stays a project event, but a
+portal-side cloud failure (scanner binary unavailable, low disk, unexpected exception) gives the project only
+`PORTAL_FAILURE_MESSAGE` in `Scan.error_message`; the raw text goes to `Scan.admin_error_detail` (in `ScanResponse` for portal
+admins only) and the admin event. `email.delivery_failed` fires only on transport faults: a per-recipient refusal
+(`email_service.is_recipient_refusal`: `SMTPRecipientsRefused`, or a 550-553 DATA reply) is a WARNING, and the event is
+not emailable. `email_service.email_health` (process-local, resets on restart) is served as `email_health` to admins only.
+Read side: `GET /notifications` (`category`, `unread_only`, `cursor`, `limit` 1-100; cursor is
+`created_at|id`, malformed is 422) returns `unread_count` and `unread_by_category`; `GET /notifications/unread-count` is
+the 60 s poll; `POST /notifications/read` takes `notification_id` and/or `category` (neither = all) and returns **counts
+only**, no list. `POST /notifications/announcements` is **deprecated**: it only creates a manual `test`-audience draft
+(201 `{delivered: 0, broadcast_id, status}`), so an old client cannot bypass approval.
+
+**Broadcasts** (`services/broadcast_service.py`, `routers/admin_broadcasts.py`, `models/broadcast.py`; see
+`docs/BROADCASTS.md`): the only way an `audience="all"` event reaches users. A `Broadcast` is `draft -> sending -> sent |
+partially_failed`, or `draft -> rejected` (no delete route; history is evidence). Drafts send nothing; the default audience
+is `test` (the acting admin plus up to 5 named active accounts), others are `all`, `admins`, `projects` (1-20). `approve`
+needs `revision` plus `confirm_in_app_count` and `confirm_email_count` equal to the server's fresh preview (else 409 with the
+new preview), then one atomic `find_one_and_update` on `{status: draft, revision}`: at most one approval wins. Deliveries are
+per recipient and channel (`BroadcastDelivery`); email is claimed `pending -> claimed` before sending, a claim older than 10
+minutes becomes `unknown` and is **never retried**, so delivery is at most once. Email states are truthful:
+`not_configured` while `smtp_host` is unset, `opted_out`, `failed` with the exception class only, `sent` only when the relay
+accepted it; the worker is `broadcast_service.tick()` on the scan queue's `poll_loop`
+(`broadcast_email_batch_size` 20, `broadcast_email_per_minute` 60). **Dev guard**: when `app_env == "development"` any
+non-`test` audience is refused with 409 unless `BROADCAST_ALLOW_LIVE_IN_DEV=true`. Auto-drafts (audience `all`, in-app,
+unique `dedupe_key`, admins told via `broadcast.draft_created`): a major or minor `PORTAL_VERSION` change at startup
+(`check_portal_release`; baked by `ARG PORTAL_VERSION`, default `0.0.0-dev` which only logs a warning), a scanner publish
+(`announce=auto|always|never`, default auto: major or minor over the highest other version), and each rule-pack publish
+or rollback. Admin-only, auditor excluded.
 
 **Operations: queue positions and load** (`services/operations_service.py`, `services/system_metrics.py`;
 see `docs/OPERATIONS_AND_QUEUEING.md`): a read-only view over all four queues (cloud scan, AI analysis,
@@ -272,7 +373,7 @@ on the single replica we run. For more than one replica set `distributed_locks_e
 
 **Live dependency advisory alerts** (`services/live_alert_service.py`, `core/advisory.py`, `services/advisory_feed_service.py`, `services/dependency_inventory_service.py`; see `docs/LIVE_DEPENDENCY_ALERTS.md`): when an advisory is *published* within the last 72 h and a package it affects is in a project's dependency inventory, that project is alerted once. The inventory is the scanner's top-level `Dependencies` report array (absent from older scanners and from runs without `--enable-sca`: absent means "no information" and leaves the previous snapshot alone, `[]` means a real empty inventory), stored one `DependencyInventory` per (project, repo scope) and replaced every scan; `ingest()` strips `Dependencies` from the stored raw report so the list is kept once. Its `direct` flag is raw data only and is never shown (the scanner's parsers mark nearly everything direct). "New" comes from OSV's per-ecosystem GCS `modified_id.csv` read with Range requests plus a per-ecosystem cursor, never from a per-package poll; candidates are confirmed by OSV's own matcher (`querybatch`, only package/version triples) unless the record lists the version. Rules that must not be softened: the first run never backfills (cursor starts at the feed head, and re-enabling resets it); a failed fetch or confirm leaves the cursor and retries (the ledger's unique `(project, ecosystem, package, version, advisory)` index makes a retry harmless) and never alerts a project; claim-then-deliver means at most once; a finding a scan already reported or an admin-accepted exemption suppresses the alert; a project may only tighten the severity threshold (`effective_live_alert_policy`). One run at a time via an atomic lease on the `AdvisoryWatchState` singleton (all state writes conditioned on `lease_owner`), driven by its own `watch_loop`. Delivery is one grouped message per project through `notify("dependency.new_advisory")` plus `alert_service.send_project_live_alert` (the project's own webhook and mailboxes); the email outcome is `not_configured` when `smtp_host` is unset and the UI never says "sent" unless it was. The feed hosts are fixed: `advisory_feed_base_url`/`osv_api_base_url` may only be overridden when `app_env == "development"`. No Finding or Vulnerability is created by an alert.
 
-**Admin MCP server** (`mcp/`, `services/mcp_token_service.py`; see `docs/ADMIN_MCP.md`): `/mcp` serves 38 read-only tools (15 diagnostic: logs, queues, audit trail, jobs, AI health, allow-listed config; 23 full-portal: Scan Engine rules/noisy rules/rule pack, scans (`list_scans` takes since/until/repo_url/offset/brief, up to 500 per call, and says `has_more`; `list_scan_reports` adds severity counts), findings, vulnerabilities, review queue, compliance, auto-fix, AI usage/budgets, users, webhook channels, digest, live alerts, project config, API key metadata; the new ones run through `_safe_tool`, which strips credential-shaped keys) to an AI agent over streamable HTTP, via the official `mcp` SDK. It is a third principal type beside the JWT user and the scanner API key: a personal `tsmcp_` token (`McpToken`, sha256-hashed, max 90 days, issued at `/admin/mcp-tokens`) resolved by `mcp/auth.py`, which re-checks the owner is an active, approved **admin on every request** so demoting an admin ends their access at once. Every tool call writes an `MCP tool called` audit row (fail-closed), outputs are truncated and passed through `secret_redaction.redact`, and `limit` caps at 200. No tool mutates state; a write tool needs its own design (per-token flag). `settings.mcp_enabled=False` leaves `/mcp` unmounted. Mounted as a plain `Route`, not a `Mount`, because a Mount 307-redirects `POST /mcp` to `/mcp/`. **User MCP** (`mcp/user_server.py`, `services/mcp_oauth_service.py`, `routers/oauth_consent.py`; see `docs/USER_MCP_OAUTH.md`): `/mcp/user` serves 9 read-only, membership-scoped tools plus one write tool, `mark_false_positive` (registered separately with `readOnlyHint=False`; it calls `finding_review_service.request_review`, so the review toggle applies, and refuses dependency findings), to any active, approved user whose AI client connected over OAuth 2.1 (PKCE S256, dynamic registration, discovery documents at the backend root, built by the `mcp` SDK's auth routes over a Mongo provider). Membership is checked per tool call, never baked into the token; a non-member gets the same "not found" as a missing id, and secret-type findings expose only the masked value. The two MCP credentials never cross: `tsmcp_` tokens are refused on `/mcp/user` and `tsoa_` access tokens on `/mcp`; tokens are bound to the `/mcp/user` resource, refresh tokens rotate with reuse revoking the grant, and users revoke grants under Settings > Connected Apps. An admin kill switch, `WorkspaceSettings.user_mcp_enabled` (default **off**, toggled on Settings > Integrations > MCP), refuses every non-admin with a 503 "temporary maintenance" message at consent and on every `/mcp/user` request (`mcp_oauth_service.user_mcp_available`); admins are never refused, and existing grants are not revoked, only paused.
+**Admin MCP server** (`mcp/`, `services/mcp_token_service.py`; see `docs/ADMIN_MCP.md`): `/mcp` serves 43 read-only tools (15 diagnostic: logs, queues, audit trail, jobs, AI health, allow-listed config; 28 full-portal: Scan Engine rules/noisy rules/rule pack, scans (`list_scans` takes since/until/repo_url/offset/brief, up to 500 per call, and says `has_more`; `list_scan_reports` adds severity counts), findings, vulnerabilities, review queue, compliance, auto-fix, AI usage/budgets, users, webhook channels, digest, live alerts, project config, API key metadata, plus `get_finding_review`, `list_project_reviews`, `get_project_audit_trail`, `list_project_members` (people as masked emails) and `get_project_progress` (fixed/dismissed/risk-accepted/new/reopened per week and month in UTC, stated as current-state counts); the new ones run through `_safe_tool`, which strips credential-shaped keys) to an AI agent over streamable HTTP, via the official `mcp` SDK. It is a third principal type beside the JWT user and the scanner API key: a personal `tsmcp_` token (`McpToken`, sha256-hashed, max 90 days, issued at `/admin/mcp-tokens`) resolved by `mcp/auth.py`, which re-checks the owner is an active, approved **admin on every request** so demoting an admin ends their access at once. Every tool call writes an `MCP tool called` audit row (fail-closed), outputs are truncated and passed through `secret_redaction.redact`, and `limit` caps at 200. No tool mutates state; a write tool needs its own design (per-token flag). `settings.mcp_enabled=False` leaves `/mcp` unmounted. Mounted as a plain `Route`, not a `Mount`, because a Mount 307-redirects `POST /mcp` to `/mcp/`. **User MCP** (`mcp/user_server.py`, `services/mcp_oauth_service.py`, `routers/oauth_consent.py`; see `docs/USER_MCP_OAUTH.md`): `/mcp/user` serves 11 read-only, membership-scoped tools (including `get_risk_acceptance_terms` and `list_my_recent_scans`, the last 1-15 days across my projects) plus two write tools, `mark_false_positive` and `request_risk_acceptance` (registered separately with `readOnlyHint=False`; both call `finding_review_service.request_review`, so the review toggle applies; the second requires a 15-minute `terms_token` from `get_risk_acceptance_terms`, the developer-confirmed due date and an explicit `needs_more_time`, and keeps the token out of the audit row), to any active, approved user whose AI client connected over OAuth 2.1 (PKCE S256, dynamic registration, discovery documents at the backend root, built by the `mcp` SDK's auth routes over a Mongo provider). Membership is checked per tool call, never baked into the token; a non-member gets the same "not found" as a missing id, and secret-type findings expose only the masked value. The two MCP credentials never cross: `tsmcp_` tokens are refused on `/mcp/user` and `tsoa_` access tokens on `/mcp`; tokens are bound to the `/mcp/user` resource, refresh tokens rotate with reuse revoking the grant, and users revoke grants under Settings > Connected Apps. An admin kill switch, `WorkspaceSettings.user_mcp_enabled` (default **off**, toggled on Settings > Integrations > MCP), refuses every non-admin with a 503 "temporary maintenance" message at consent and on every `/mcp/user` request (`mcp_oauth_service.user_mcp_available`); admins are never refused, and existing grants are not revoked, only paused.
 
 **Scanner binary distribution** (self-hosted, so bootstrapping a CI runner needs no
 portal credentials): `download_service.py` + `models/scanner_binary.py` store built
@@ -306,6 +407,13 @@ shadcn/ui (Tailwind v4) for components.
   reports, ...), thin wrappers over `apiFetch`.
 - `lib/validation/*.schema.ts` — zod schemas shared between forms and (implicitly) the
   API contract.
+
+**Admin-only surfaces are absent, not disabled** (`lib/auth/access.ts`, `components/auth/admin-route.tsx`): nav entries carry an
+`access` (`all|admin|admin_or_auditor`) and `filterLinks` drops what the viewer cannot use; `AdminRoute` calls `notFound()`
+for `/admin/*` (except `/admin/audit-log`, which an auditor may open) and the `ADMIN_SETTINGS_PATHS`, and renders nothing
+while the session restores or the user is null. A project owner is not an admin. Client-side only: `require_admin` is the
+real gate, and since the subtree never mounts no admin request is fired for a non-admin. Never add an "Admins only"
+placeholder or a badge.
 
 **Content-Security-Policy is per request, in `frontend/proxy.ts`** (nonce for scripts and `<style>` elements,
 `strict-dynamic`, `default-src 'self'`, `connect-src` = self + the API origin). Four things hang off it and

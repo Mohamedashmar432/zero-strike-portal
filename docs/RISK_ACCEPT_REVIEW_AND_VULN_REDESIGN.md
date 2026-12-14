@@ -15,7 +15,7 @@ Where this doc and the code disagree, verify the code first.
 ## Requirements
 
 1. Any member may request accepted risk on any finding kind (code and SCA); the comment is mandatory (min 40 chars, >= 6 words of 2+ letters, not a placeholder).
-2. New `WorkspaceSettings.risk_acceptance_review_required` (default off, admin only, no project twin) is independent of `finding_review_required`, which now governs false positives only. A startup migration seeds the new field from the old one when absent, so no upgrade loosens review.
+2. (Superseded by the 2026-12-13 update below: now `risk_acceptance_review_mode`.) New `WorkspaceSettings.risk_acceptance_review_required` (default off, admin only, no project twin) is independent of `finding_review_required`, which now governs false positives only. A startup migration seeds the new field from the old one when absent, so no upgrade loosens review.
 3. Approval or auto-accept notifies the requester in-app only (`finding.review_decided` is already `emailable=False`). No automatic email.
 4. An admin can email the project owner plus up to 10 extra addresses an acknowledgement request with a PDF and CSV of the risk-accepted findings. Never automatic. Token in the URL fragment, sha256-hashed, single use, 14 days, resendable (max 5, 10 min throttle). `smtp_host` unset records `not_configured`; the UI never says "sent" unless a recipient delivery is `sent`.
 5. Vulnerabilities gets a "Risk accepted" tab: requested by, approved by/at, comment, acknowledged by/at/pending, batch state.
@@ -35,7 +35,7 @@ Where this doc and the code disagree, verify the code first.
 - `PATCH .../vulnerabilities/{vid}/status`: accepted_risk on any kind goes to `request_review`; owner/admin-only branch removed. Shared logic in new `services/vulnerability_triage_service.apply_status_change`.
 - `GET .../vulnerabilities`: multi-value `severity,status,kind,repo`; `rule_id`, `path`, `review_state`, `review_kind`, `assignee=__none__`, `age`; sort by severity/rule/file.
 - `GET .../vulnerabilities/facets` (register before `{vulnerability_id}`), `POST .../vulnerabilities/bulk` (ids <= 100, assign|status, per-item results and audit).
-- `GET .../risk-acceptances` (member), `GET .../risk-acceptances/report.{pdf,csv}` (admin preview).
+- `GET .../risk-acceptances` (member), `GET .../risk-acceptances/report.{pdf,csv}` (admin preview; later opened to every member, viewer and auditor as an export, see the 2026-12-13 update below).
 - `POST/GET .../risk-acknowledgements` (create is `require_admin`; member reads are masked), `.../{bid}/report.{pdf,csv}`, `.../{bid}/resend` (admin), `.../{bid}/acknowledge` (project owner).
 - Public `POST /risk-acknowledgements/lookup` and `/acknowledge` (token in body, rate limit 10 per 10 min per IP, identical 404 for every bad token).
 
@@ -70,3 +70,37 @@ pytest on mongomock for every package (toggle independence, comment rules, migra
 ## Risks
 
 mongomock may not support `$switch` in sort (fallback: Python rank for the page or stored `severity_rank`); migration shows legacy accepted-risk rows as open and pending (CI unchanged, say so in release notes); `finding_review_required` copy must change; extra recipients move finding data outside the portal.
+
+## Update 2026-12-13: ETA, review modes, acknowledgement scope
+
+Where this section and the text above disagree, this section wins. See `docs/FINDING_REVIEW.md` for the full workflow.
+
+- **Review mode replaces the toggle.** `risk_acceptance_review_required` became `risk_acceptance_review_mode`
+  (`post_review | pre_approval | off`, default `pre_approval`); `false_positive_review_mode` defaults to `post_review`.
+  The booleans are kept stored and served as derived read-only values. `migrate_review_modes_v3` converts them once.
+- **ETA is mandatory.** A risk request carries `risk_expiry_days` (1 to `risk_acceptance_max_days`, workspace cap, default 90);
+  it becomes `requested_expires_at`, and the CI exemption lasts only until the effective `expires_at`. An admin may shorten
+  it (`decide`'s `expires_in_days`, or `POST /admin/finding-reviews/{id}/expiry`), never extend it. Expiry is checked on
+  every poll tick, with `finding.risk_expiring` warnings at 7 and 1 day.
+- **Risk accepted tab.** `GET /projects/{id}/risk-acceptances` takes `review_status` `all|accepted|provisional|in_review|pending`
+  (`all` = those four) and each row adds `expires_at`, `requested_expires_at`, `exempt`, `awaiting`, `requested_by_name`;
+  the response adds `provisional_count` and `in_review_count`. The tab shows the ETA and the time remaining.
+- **Acknowledgement scope is unchanged and narrow.** Only admin-confirmed `accepted` risks are eligible
+  (`review.status == "accepted"`); a `provisional` or `in_review` risk is exempt but is not acknowledgeable until an
+  admin accepts it. Validity still keys on an unchanged `reviewed_at`, which a provisional row never has.
+- **Conflicts.** A request of any kind while a review is open is a 409 (it used to overwrite a same-kind pending one).
+
+## Update 2026-12-13 (later): severity windows, extensions, export
+
+Where this section and the text above disagree, this section wins. Full detail in `docs/FINDING_REVIEW.md` and
+`docs/RISK_ACCEPTANCE_WINDOWS.md`.
+
+- **The ETA is no longer chosen.** The user-facing terms are now "Remediation due date" (fixed by severity at request time:
+  critical 15, high 30, medium 90, low 180 days by default, admin-editable) and "Risk accepted until" (the approved end).
+  `risk_expiry_days` is refused with a 422. Wire names (`requested_expires_at`, `expires_at`) are unchanged.
+- **More time is a decided extension**, not a longer first request: at most 3 approved, fewer days than asked may be granted,
+  and a pending one never extends CI exemption. Admins may still shorten.
+- **`risk_acceptance_max_days`** now caps any single grant (default 180 for a new workspace; a stored value is never raised).
+- **14-day backfill.** Existing risk acceptances with no end date were given one of deploy time + 14 days.
+- **Export for every member.** `GET .../risk-acceptances/report.{pdf,csv}` is `require_member_or_auditor` with masked emails,
+  redacted justifications, no snippet column and a 2000-row cap. The acknowledgement-batch routes remain admin-only.

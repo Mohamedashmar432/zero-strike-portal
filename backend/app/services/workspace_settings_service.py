@@ -44,6 +44,16 @@ async def update_workspace_settings(*, updated_by: str | None = None, **changed)
     return settings
 
 
+def risk_window_days(severity: str | None, ws: WorkspaceSettings) -> int:
+    """The remediation window, in days, for a finding of this severity: the workspace's per-severity policy
+    (info and unknown count as low), clamped to `risk_acceptance_max_days`. The only place a window is derived."""
+    windows = ws.risk_acceptance_windows
+    days = getattr(windows, (severity or "low").lower(), None) if (severity or "").lower() in (
+        "critical", "high", "medium", "low"
+    ) else windows.low
+    return max(1, min(days, ws.risk_acceptance_max_days))
+
+
 async def allowed_ai_providers() -> list[str] | None:
     """The admin's provider allowlist; None means every provider is allowed."""
     return (await get_workspace_settings()).allowed_ai_providers

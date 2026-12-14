@@ -1,3 +1,4 @@
+import { AdminRoute } from "@/components/auth/admin-route";
 import { PageHeader } from "@/components/layout/page-header";
 import { SettingsNav } from "@/components/layout/settings-nav";
 
@@ -9,7 +10,10 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
         <div className="md:w-48 md:shrink-0">
           <SettingsNav />
         </div>
-        <div className="min-w-0 flex-1">{children}</div>
+        {/* Admin-only settings pages 404 for everyone else (ADMIN_SETTINGS_PATHS). */}
+        <div className="min-w-0 flex-1">
+          <AdminRoute>{children}</AdminRoute>
+        </div>
       </div>
     </div>
   );

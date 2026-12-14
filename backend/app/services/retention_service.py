@@ -44,7 +44,7 @@ async def _protected_scan_ids(project_id: str) -> set[str]:
         if best is None or stamp > (best.completed_at or best.created_at):
             newest[key] = scan
     protected.update(str(s.id) for s in newest.values())
-    reviewed = await Vulnerability.find({"project_id": project_id, "review.status": "accepted"}).to_list()
+    reviewed = await Vulnerability.find({"project_id": project_id, "review.exempt": True}).to_list()
     for vuln in reviewed:
         protected.update(i for i in (vuln.current_scan_id, vuln.first_seen_scan_id) if i)
     return protected

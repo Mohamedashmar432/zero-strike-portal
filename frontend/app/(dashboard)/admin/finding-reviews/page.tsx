@@ -1,100 +1,80 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ShieldCheck, Undo2, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Hourglass, ShieldCheck, Timer, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { toast } from "sonner";
 import { DataTableCard } from "@/components/common/data-table-card";
 import { EmptyState } from "@/components/common/empty-state";
 import { FilterBar } from "@/components/common/filter-bar";
 import { MetricStrip } from "@/components/common/metric-strip";
 import { PageHeader } from "@/components/layout/page-header";
 import { SeverityBadge } from "@/components/severity/severity-badge";
-import { Button } from "@/components/ui/button";
+import { BulkExtendDialog } from "@/components/vulnerabilities/bulk-extend-dialog";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
+  ReviewDecisionDialog,
+  type DecisionMode,
+} from "@/components/vulnerabilities/review-decision-dialog";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { ApiError } from "@/lib/api/client";
 import {
   type FindingReviewItem,
   type FindingReviewKindFilter,
-  decideFindingReview,
+  type FindingReviewStatusFilter,
+  BULK_EXTEND_MAX_IDS,
+  ENDING_SOON_DAYS,
+  endingSoonKey,
   filterByKind,
   listFindingReviews,
-  revokeFindingReview,
 } from "@/lib/api/finding-reviews";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { ReviewStatus } from "@/lib/api/vulnerabilities";
+import {
+  REVIEW_KIND_LABELS,
+  REVIEW_STATUS_LABELS,
+  REVIEW_TONE,
+  daysLeft,
+  daysLeftLabel,
+  excerpt,
+  extensionPendingLine,
+  pendingExtension,
+  roleLabel,
+} from "@/lib/review-labels";
 import { cn } from "@/lib/utils";
 
-const STATUS_TAG: Record<ReviewStatus, string> = {
-  pending: "border-severity-medium bg-severity-medium-tint text-severity-medium",
-  accepted: "border-status-success bg-status-success-tint text-status-success",
-  rejected: "border-severity-critical bg-severity-critical-tint text-severity-critical",
-  revoked: "border-severity-high bg-severity-high-tint text-severity-high",
-  expired: "border-severity-high bg-severity-high-tint text-severity-high",
+const FILTER_LABELS: Record<FindingReviewStatusFilter, string> = {
+  needs_action: "Needs action",
+  extension_pending: "Extra time requested",
+  ending_soon: "Ending soon",
+  ...REVIEW_STATUS_LABELS,
 };
+const FILTER_ORDER: FindingReviewStatusFilter[] = [
+  "needs_action",
+  "extension_pending",
+  "ending_soon",
+  "pending",
+  "provisional",
+  "in_review",
+  "accepted",
+  "rejected",
+  "revoked",
+  "expired",
+];
 
-const KIND_LABEL = { false_positive: "False positive", accepted_risk: "Accepted risk" } as const;
-
-type Action = { item: FindingReviewItem; mode: "decide" | "revoke" };
+type Action = { item: FindingReviewItem; mode: DecisionMode };
 
 export default function FindingReviewsPage() {
-  const qc = useQueryClient();
-  const [filter, setFilter] = useState<ReviewStatus>("pending");
+  const [filter, setFilter] = useState<FindingReviewStatusFilter>("needs_action");
   const [kindFilter, setKindFilter] = useState<FindingReviewKindFilter>("all");
   const [search, setSearch] = useState("");
   const [action, setAction] = useState<Action | null>(null);
-  const [comment, setComment] = useState("");
-  const [expiresInDays, setExpiresInDays] = useState("90");
-  // Blank means "server default"; anything else must be a whole number of days in 1..365.
-  const expiryValid =
-    !expiresInDays.trim() ||
-    (Number.isInteger(Number(expiresInDays)) && Number(expiresInDays) >= 1 && Number(expiresInDays) <= 365);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [extendOpen, setExtendOpen] = useState(false);
+  const isEnding = filter === "ending_soon";
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: queryKeys.admin.findingReviews(filter),
-    queryFn: () => listFindingReviews(filter),
-  });
-
-  function done(message: string) {
-    toast.success(message);
-    setAction(null);
-    setComment("");
-    qc.invalidateQueries({ queryKey: ["admin", "finding-reviews"] });
-  }
-  const onError = (err: unknown) =>
-    toast.error(err instanceof ApiError ? err.message : "Could not record the decision.");
-
-  const decide = useMutation({
-    mutationFn: ({ id, accept, expiresInDays }: { id: string; accept: boolean; expiresInDays?: number }) =>
-      decideFindingReview(id, {
-        decision: accept ? "accept" : "reject",
-        ...(comment.trim() ? { comment: comment.trim() } : {}),
-        ...(accept && expiresInDays ? { expires_in_days: expiresInDays } : {}),
-      }),
-    onSuccess: (r) =>
-      done(
-        r.review.status === "accepted"
-          ? "Accepted. The next CI run reports this finding but no longer counts it."
-          : "Rejected. The finding keeps blocking CI."
-      ),
-    onError,
-  });
-  const revoke = useMutation({
-    mutationFn: (id: string) => revokeFindingReview(id, comment.trim()),
-    onSuccess: () => done("Revoked. The finding blocks CI again from the next run."),
-    onError,
+    // TODO(WP3): the plan's admin.findingReviewsEnding(days) key; declared locally until WP3 adds it to query-keys.ts.
+    queryKey: isEnding ? endingSoonKey(ENDING_SOON_DAYS) : queryKeys.admin.findingReviews(filter),
+    queryFn: () => listFindingReviews(filter, { withinDays: ENDING_SOON_DAYS }),
   });
 
   const items = filterByKind(data?.items ?? [], kindFilter).filter((r) => {
@@ -104,8 +84,20 @@ export default function FindingReviewsPage() {
       .some((v) => (v ?? "").toLowerCase().includes(q));
   });
 
-  const busy = decide.isPending || revoke.isPending;
-  const target = action?.item;
+
+  const counts = data?.counts;
+  const isNeeds = filter === "needs_action";
+  const byId = new Map((data?.items ?? []).map((i) => [i.vulnerability_id, i]));
+  const nameOf = (id: string) => byId.get(id)?.rule_name ?? byId.get(id)?.rule_id ?? id;
+  const toggle = (id: string) =>
+    setSelected((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const selectedIds = items.filter((i) => selected.has(i.vulnerability_id)).map((i) => i.vulnerability_id);
+  const allVisibleSelected = items.length > 0 && selectedIds.length === items.length;
 
   return (
     <div className="space-y-7">
@@ -113,7 +105,7 @@ export default function FindingReviewsPage() {
         <PageHeader
           eyebrow="Administration / Requests"
           title="Finding Reviews"
-          description="Members ask for a finding to stop blocking CI: a false positive (code findings only) or an accepted risk (any finding). Each kind has its own admin-review switch (Settings > General); while a kind requires review, nothing changes until you accept, and when it is off, requests of that kind are accepted automatically and appear here as accepted, where you can still revoke them. An accepted finding is still detected and reported, at that file only, but the pipeline gate no longer counts it."
+          description="False positive and accepted risk requests. Review modes are set in Settings > General."
         />
       </div>
 
@@ -122,12 +114,25 @@ export default function FindingReviewsPage() {
           isLoading={isLoading}
           metrics={[
             {
-              label: "Awaiting review",
+              label: "Needs action",
               value: (data?.pending_count ?? 0).toLocaleString(),
-              hint: "Across every project",
+              hint: "Pending, auto-approved, or answered",
               tone: (data?.pending_count ?? 0) > 0 ? ("medium" as const) : ("default" as const),
             },
-            { label: "In this view", value: items.length.toLocaleString(), hint: `Status: ${filter}` },
+            { label: "Pending", value: (counts?.pending ?? 0).toLocaleString(), hint: "Admin approves first" },
+            {
+              label: "Extra time requested",
+              value: (counts?.extension_pending ?? 0).toLocaleString(),
+              hint: "Waiting on an admin",
+              tone: (counts?.extension_pending ?? 0) > 0 ? ("medium" as const) : ("default" as const),
+            },
+            { label: "Auto-approved", value: (counts?.provisional ?? 0).toLocaleString(), hint: "Awaiting confirmation" },
+            {
+              label: "In review",
+              value: (counts?.in_review ?? 0).toLocaleString(),
+              hint: `${counts?.in_review_awaiting_admin ?? 0} waiting on an admin`,
+            },
+            { label: "In this view", value: items.length.toLocaleString(), hint: `Status: ${FILTER_LABELS[filter]}` },
           ]}
         />
       </div>
@@ -141,15 +146,12 @@ export default function FindingReviewsPage() {
             {
               type: "select",
               value: filter,
-              onChange: (v) => setFilter(v as ReviewStatus),
+              onChange: (v) => {
+                setFilter(v as FindingReviewStatusFilter);
+                setSelected(new Set());
+              },
               placeholder: "Status",
-              options: [
-                { value: "pending", label: "Pending" },
-                { value: "accepted", label: "Accepted" },
-                { value: "rejected", label: "Rejected" },
-                { value: "revoked", label: "Revoked" },
-                { value: "expired", label: "Expired" },
-              ],
+              options: FILTER_ORDER.map((v) => ({ value: v, label: FILTER_LABELS[v] })),
             },
             {
               type: "select",
@@ -165,6 +167,35 @@ export default function FindingReviewsPage() {
           ]}
         />
 
+        {isEnding && (
+          <div className="space-y-2">
+            {data?.ending_by_date && data.ending_by_date.length > 0 && (
+              <ul aria-label="Risk acceptances ending by date" className="flex flex-wrap gap-2">
+                {data.ending_by_date.map((d) => (
+                  <li
+                    key={d.date}
+                    className="rounded-sm border-l-2 border-severity-medium bg-severity-medium-tint px-2.5 py-1 font-mono text-[11px] text-severity-medium"
+                  >
+                    {d.count} end on {new Date(`${d.date}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: "UTC" })}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="legend text-muted-foreground">
+                {selectedIds.length} selected (up to {BULK_EXTEND_MAX_IDS})
+              </span>
+              <Button
+                size="sm"
+                disabled={selectedIds.length === 0 || selectedIds.length > BULK_EXTEND_MAX_IDS}
+                onClick={() => setExtendOpen(true)}
+              >
+                <Hourglass /> Extend selected
+              </Button>
+            </div>
+          </div>
+        )}
+
         <DataTableCard
           isLoading={isLoading}
           isError={isError}
@@ -173,9 +204,9 @@ export default function FindingReviewsPage() {
           emptyState={
             <EmptyState
               icon={ShieldCheck}
-              title={filter === "pending" ? "Nothing awaiting review" : "No reviews match"}
+              title={isNeeds ? "Nothing needs action" : "No reviews match"}
               description={
-                filter === "pending"
+                isNeeds
                   ? "Requests appear here when a member requests a false positive or an accepted risk."
                   : "Try a different status or clear the search."
               }
@@ -185,195 +216,209 @@ export default function FindingReviewsPage() {
           <Table>
             <TableHeader>
               <TableRow>
+                {isEnding && (
+                  <TableHead className="w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all shown"
+                      checked={allVisibleSelected}
+                      onChange={(e) =>
+                        setSelected(e.target.checked ? new Set(items.map((i) => i.vulnerability_id)) : new Set())
+                      }
+                      className="size-3.5 accent-signal"
+                    />
+                  </TableHead>
+                )}
                 <TableHead>Finding</TableHead>
                 <TableHead>Project</TableHead>
-                <TableHead>Kind</TableHead>
                 <TableHead>Requested by</TableHead>
                 <TableHead>Reason given</TableHead>
+                <TableHead>Due / accepted until</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="w-36">
+                <TableHead className="sticky right-0 w-28 bg-card">
                   <span className="sr-only">Action</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {items.map((r) => (
-                <TableRow key={r.vulnerability_id}>
-                  <TableCell className="max-w-[18rem] whitespace-normal">
-                    <div className="flex items-center gap-2">
-                      {r.severity && <SeverityBadge severity={r.severity} />}
-                      <span className="text-[13px] font-semibold text-foreground">{r.rule_name ?? r.rule_id}</span>
-                    </div>
-                    <span className="mt-0.5 block break-all font-mono text-[11px] text-muted-foreground">
-                      {r.review.file_path}
-                      {r.location?.start_line ? `:${r.location.start_line}` : ""}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    {r.project_name ? (
-                      <Link
-                        href={`/projects/${r.project_id}/vulnerabilities/${r.vulnerability_id}`}
-                        className="font-mono text-[13px] font-semibold text-foreground underline-offset-4 transition-colors hover:text-signal hover:underline"
-                      >
-                        {r.project_name}
-                      </Link>
-                    ) : (
-                      <span className="font-mono text-[11px] text-muted-foreground">deleted project</span>
+              {items.map((r) => {
+                const rv = r.review;
+                const isRisk = rv.kind === "accepted_risk";
+                const eta = rv.exempt ? rv.expires_at : (rv.requested_expires_at ?? rv.expires_at);
+                const left = daysLeft(eta);
+                const open = rv.status === "pending" || rv.status === "provisional" || rv.status === "in_review";
+                const threadHref = r.project_name
+                  ? `/projects/${r.project_id}/vulnerabilities/${r.vulnerability_id}#review-thread`
+                  : null;
+                return (
+                  <TableRow key={r.vulnerability_id}>
+                    {isEnding && (
+                      <TableCell>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${r.rule_name ?? r.rule_id ?? "finding"}`}
+                          checked={selected.has(r.vulnerability_id)}
+                          onChange={() => toggle(r.vulnerability_id)}
+                          className="size-3.5 accent-signal"
+                        />
+                      </TableCell>
                     )}
-                  </TableCell>
-                  <TableCell>
-                    <span className="legend rounded-sm border-l-2 border-border px-1.5 py-0.5 whitespace-nowrap">
-                      {KIND_LABEL[r.review.kind]}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-[13px]">
-                    <span className="block font-mono text-[11px] text-muted-foreground">
-                      {r.requested_by_email ?? "unknown"} · {new Date(r.review.requested_at).toLocaleString()}
-                    </span>
-                  </TableCell>
-                  <TableCell className="max-w-[24rem] whitespace-normal text-[13px] leading-relaxed text-muted-foreground">
-                    {r.review.request_comment}
-                  </TableCell>
-                  <TableCell>
-                    <span className={cn("legend rounded-sm border-l-2 px-1.5 py-0.5", STATUS_TAG[r.review.status])}>
-                      {r.review.status}
-                    </span>
-                    {r.review.kind === "accepted_risk" && (r.review.status === "accepted" || r.review.status === "expired") && (
-                      <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                        {r.review.status === "expired" ? "Expired " : "Expires "}
-                        {r.review.expires_at ? new Date(r.review.expires_at).toLocaleDateString() : "· No expiry"}
+                    <TableCell className="whitespace-normal">
+                     <div className="w-44 min-w-0">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        {r.severity && <SeverityBadge severity={r.severity} />}
+                        <span className="legend rounded-sm border-l-2 border-border px-1.5 py-0.5 whitespace-nowrap">
+                          {REVIEW_KIND_LABELS[rv.kind]}
+                        </span>
+                        <span className="min-w-0 text-[13px] font-semibold text-foreground [overflow-wrap:anywhere]">{r.rule_name ?? r.rule_id}</span>
+                      </div>
+                      <span className="mt-0.5 line-clamp-2 block font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]" title={rv.file_path}>
+                        {rv.file_path}
+                        {r.location?.start_line ? `:${r.location.start_line}` : ""}
                       </span>
-                    )}
-                    {r.review.reviewed_at && (
-                      <span className="mt-0.5 block max-w-56 whitespace-normal text-[11px] leading-snug text-muted-foreground">
-                        {r.reviewed_by_email ?? "admin"}
-                        {r.review.review_comment ? `: “${r.review.review_comment}”` : ""}
+                     </div>
+                    </TableCell>
+                    <TableCell className="max-w-24">
+                      {r.project_name ? (
+                        <Link
+                          href={`/projects/${r.project_id}/vulnerabilities/${r.vulnerability_id}`}
+                          title={r.project_name}
+                          className="block truncate font-mono text-[13px] font-semibold text-foreground underline-offset-4 transition-colors hover:text-signal hover:underline"
+                        >
+                          {r.project_name}
+                        </Link>
+                      ) : (
+                        <span className="font-mono text-[11px] text-muted-foreground">deleted project</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-normal text-[13px] [overflow-wrap:anywhere]">
+                     <div className="w-32 min-w-0">
+                      <span className="block text-[13px] text-foreground">
+                        {r.requested_by_name ?? r.requested_by_email ?? "unknown"}
                       </span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {r.review.status === "pending" && (
-                      <Button size="sm" variant="outline" onClick={() => setAction({ item: r, mode: "decide" })}>
-                        Review
-                      </Button>
-                    )}
-                    {r.review.status === "accepted" && (
-                      <Button size="sm" variant="outline" onClick={() => setAction({ item: r, mode: "revoke" })}>
-                        <Undo2 /> Revoke
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
+                      <span className="block font-mono text-[11px] text-muted-foreground">
+                        {roleLabel(r.requested_by_project_role)} · {new Date(rv.requested_at).toLocaleString()}
+                      </span>
+                     </div>
+                    </TableCell>
+                    <TableCell className="whitespace-normal text-[13px] leading-relaxed text-muted-foreground">
+                     <div className="w-44 min-w-0">
+                      <span className="line-clamp-4 block whitespace-pre-wrap [overflow-wrap:anywhere]" title={rv.request_comment}>{excerpt(rv.request_comment, 200)}</span>
+                      {threadHref && (
+                        <Link
+                          href={threadHref}
+                          className="mt-1 block text-[12px] text-foreground underline-offset-4 hover:text-signal hover:underline"
+                        >
+                          Open finding{rv.message_count > 0 ? ` (${rv.message_count} in conversation)` : ""}
+                        </Link>
+                      )}
+                     </div>
+                    </TableCell>
+                    <TableCell className="whitespace-normal text-[12px]">
+                     <div className="w-24">
+                      {isRisk && eta ? (
+                        <>
+                          <span className="block">{new Date(eta).toLocaleDateString()}</span>
+                          <span
+                            className={cn(
+                              "block text-[11px]",
+                              left !== null && left <= 7 && rv.exempt ? "text-severity-medium" : "text-muted-foreground"
+                            )}
+                          >
+                            {rv.exempt ? daysLeftLabel(eta) : "due date, awaiting approval"}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground">{isRisk ? "No end date" : "—"}</span>
+                      )}
+                     </div>
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                     <div className="w-36 min-w-0">
+                      <span className={cn("legend rounded-sm border-l-2 px-1.5 py-0.5", REVIEW_TONE[rv.status])}>
+                        {REVIEW_STATUS_LABELS[rv.status]}
+                      </span>
+                      {rv.status === "in_review" && rv.awaiting && (
+                        <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                          Waiting on: {rv.awaiting === "admin" ? "Admin" : "Requester"}
+                        </span>
+                      )}
+                      {pendingExtension(rv) && (
+                        <span className="mt-0.5 block text-[11px] leading-snug text-status-progress [overflow-wrap:anywhere]">
+                          {extensionPendingLine(rv)}
+                        </span>
+                      )}
+                      {rv.exempt && rv.status !== "accepted" && (
+                        <span className="mt-0.5 block text-[11px] text-muted-foreground">Not counted in CI</span>
+                      )}
+                      {rv.reviewed_at && (
+                        <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+                          {r.reviewed_by_name ?? r.reviewed_by_email ?? "admin"}
+                          {rv.review_comment ? `: “${rv.review_comment}”` : ""}
+                        </span>
+                      )}
+                     </div>
+                    </TableCell>
+                    <TableCell className="sticky right-0 bg-card whitespace-normal">
+                      <div className="flex w-28 flex-col items-start gap-1">
+                        {open && (
+                          <Button size="sm" variant="outline" onClick={() => setAction({ item: r, mode: "decide" })}>
+                            Review
+                          </Button>
+                        )}
+                        {rv.status === "accepted" && (
+                          <Button size="sm" variant="outline" onClick={() => setAction({ item: r, mode: "revoke" })}>
+                            <Undo2 /> Revoke
+                          </Button>
+                        )}
+                        {pendingExtension(rv) && (
+                          <Button size="sm" variant="outline" onClick={() => setAction({ item: r, mode: "extension" })}>
+                            <Hourglass /> Decide extra time
+                          </Button>
+                        )}
+                        {isRisk && rv.exempt && (
+                          <Button size="sm" variant="ghost" onClick={() => setAction({ item: r, mode: "shorten" })}>
+                            <Timer /> Shorten acceptance
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </DataTableCard>
       </div>
 
-      <Dialog
-        open={action !== null}
-        onOpenChange={(o) => {
-          if (!o) {
-            setAction(null);
-            setComment("");
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{action?.mode === "revoke" ? "Revoke exemption" : `Review ${target ? KIND_LABEL[target.review.kind].toLowerCase() : ""} request`}</DialogTitle>
-            <DialogDescription>
-              {action?.mode === "revoke"
-                ? "The finding goes back to open and blocks CI again from the next pipeline run."
-                : "Accepting stops this finding counting in CI, in this file only. The scanner keeps reporting it, so the decision stays visible."}
-            </DialogDescription>
-          </DialogHeader>
+      <ReviewDecisionDialog
+        target={
+          action
+            ? {
+                vulnerabilityId: action.item.vulnerability_id,
+                ruleName: action.item.rule_name ?? action.item.rule_id,
+                message: action.item.message,
+                review: action.item.review,
+                requester: {
+                  name: action.item.requested_by_name,
+                  email: action.item.requested_by_email,
+                  role: action.item.requested_by_project_role,
+                },
+              }
+            : null
+        }
+        mode={action?.mode ?? "decide"}
+        onClose={() => setAction(null)}
+      />
 
-          {target && (
-            <div className="space-y-4">
-              <div className="space-y-1 rounded-sm border-l-2 border-border bg-muted/40 px-3 py-2">
-                <p className="text-[13px] font-semibold text-foreground">
-                  {target.rule_name ?? target.rule_id} <span className="font-mono text-[11px] font-normal text-muted-foreground">in {target.review.file_path}</span>
-                </p>
-                {target.message && <p className="text-[13px] text-muted-foreground">{target.message}</p>}
-                <p className="legend pt-1 text-muted-foreground">Reason from {target.requested_by_email ?? "the requester"}</p>
-                <p className="text-[13px] leading-relaxed text-foreground">{target.review.request_comment}</p>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="review-comment" className="legend text-muted-foreground">
-                  Comment {action?.mode === "decide" ? "(required to reject)" : "(required)"}
-                </Label>
-                <Textarea
-                  id="review-comment"
-                  value={comment}
-                  onChange={(e) => setComment(e.target.value)}
-                  placeholder="Shown to the requester and kept in the audit log."
-                  className="min-h-16"
-                />
-              </div>
-              {action?.mode === "decide" && target.review.kind === "accepted_risk" && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="review-expires" className="legend text-muted-foreground">
-                    Expires in days (1-365)
-                  </Label>
-                  <Input
-                    id="review-expires"
-                    type="number"
-                    min={1}
-                    max={365}
-                    value={expiresInDays}
-                    onChange={(e) => setExpiresInDays(e.target.value)}
-                    aria-invalid={!expiryValid}
-                    className="w-28"
-                  />
-                  {!expiryValid && (
-                    <p role="alert" className="font-mono text-[11px] text-destructive">
-                      Enter a whole number of days from 1 to 365.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAction(null)}>
-              Cancel
-            </Button>
-            {action?.mode === "revoke" ? (
-              <Button
-                variant="destructive"
-                disabled={busy || !comment.trim()}
-                onClick={() => target && revoke.mutate(target.vulnerability_id)}
-              >
-                <Undo2 /> {revoke.isPending ? "Saving…" : "Revoke"}
-              </Button>
-            ) : (
-              <>
-                <Button
-                  variant="destructive"
-                  disabled={busy || !comment.trim()}
-                  onClick={() => target && decide.mutate({ id: target.vulnerability_id, accept: false })}
-                >
-                  <X /> Reject
-                </Button>
-                <Button disabled={busy || !expiryValid} onClick={() => {
-                    if (!target) return;
-                    const days = Number(expiresInDays);
-                    decide.mutate({
-                      id: target.vulnerability_id,
-                      accept: true,
-                      expiresInDays:
-                        target.review.kind === "accepted_risk" && expiresInDays.trim() ? days : undefined,
-                    });
-                  }}>
-                  <Check /> {decide.isPending ? "Saving…" : "Accept"}
-                </Button>
-              </>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <BulkExtendDialog
+        ids={selectedIds}
+        nameOf={nameOf}
+        open={extendOpen}
+        onOpenChange={setExtendOpen}
+        // Rows the server extended leave the selection; refused ones stay selected so they can be retried.
+        onDone={(failedIds) => setSelected(new Set(failedIds))}
+      />
     </div>
   );
 }

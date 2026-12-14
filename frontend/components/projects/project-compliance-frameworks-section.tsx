@@ -60,7 +60,7 @@ export function latestSummaryFor(
   return null;
 }
 
-export function ProjectComplianceFrameworksSection({ projectId }: { projectId: string }) {
+export function ProjectComplianceFrameworksSection({ projectId, canRun }: { projectId: string; canRun: boolean }) {
   const queryClient = useQueryClient();
   const router = useRouter();
 
@@ -155,14 +155,16 @@ export function ProjectComplianceFrameworksSection({ projectId }: { projectId: s
             <Settings2 />
             Configure
           </Button>
-          <Button
-            size="sm"
-            disabled={run.isPending || active !== undefined}
-            onClick={() => run.mutate()}
-          >
-            <ShieldCheck />
-            {active ? "Audit running…" : run.isPending ? "Starting…" : "Run Audit"}
-          </Button>
+          {canRun && (
+            <Button
+              size="sm"
+              disabled={run.isPending || active !== undefined}
+              onClick={() => run.mutate()}
+            >
+              <ShieldCheck />
+              {active ? "Audit running…" : run.isPending ? "Starting…" : "Run Audit"}
+            </Button>
+          )}
         </div>
       </div>
 

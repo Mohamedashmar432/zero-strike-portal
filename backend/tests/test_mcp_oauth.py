@@ -239,7 +239,7 @@ def test_unauthenticated_call_points_at_the_resource_metadata(client):
     assert "/.well-known/oauth-protected-resource/mcp/user" in r.headers["www-authenticate"]
 
 
-def test_post_to_mcp_user_is_not_redirected_and_lists_the_nine_read_tools_and_the_one_write_tool(client, owner):
+def test_post_to_mcp_user_is_not_redirected_and_lists_the_eleven_read_tools_and_the_two_write_tools(client, owner):
     _, token = owner
     r = _rpc(client, token, "tools/list")
     assert r.status_code == 200 and r.history == []
@@ -254,9 +254,16 @@ def test_post_to_mcp_user_is_not_redirected_and_lists_the_nine_read_tools_and_th
         "get_compliance_audit",
         "list_fix_proposals",
         "mark_false_positive",
+        "get_risk_acceptance_terms",
+        "request_risk_acceptance",
+        "list_my_recent_scans",
     }
     tools = {t["name"]: t for t in r.json()["result"]["tools"]}
     assert tools["mark_false_positive"]["annotations"]["readOnlyHint"] is False
+    assert tools["request_risk_acceptance"]["annotations"]["readOnlyHint"] is False
+    assert tools["get_risk_acceptance_terms"]["annotations"]["readOnlyHint"] is True
+    assert tools["list_my_recent_scans"]["annotations"]["readOnlyHint"] is True
+    assert "needs_more_time" in tools["request_risk_acceptance"]["inputSchema"]["required"]
     assert tools["list_findings"]["annotations"]["readOnlyHint"] is True
 
 
@@ -720,7 +727,8 @@ def test_tool_calls_are_audited_with_the_project_only_for_members(client, owner)
 def _set_review_required(value):
     from app.services import workspace_settings_service
 
-    _run(workspace_settings_service.update_workspace_settings(finding_review_required=value))
+    _run(workspace_settings_service.update_workspace_settings(
+        false_positive_review_mode="pre_approval" if value else "off"))
 
 
 def _vuln_id(project_id):
@@ -788,3 +796,280 @@ def test_mark_false_positive_refuses_dependency_findings(client, owner):
     assert _run(Vulnerability.find_one(Vulnerability.project_id == project["id"])).review is None
     rows = [a for a in _audit_rows("MCP tool called") if a.target_id == "mark_false_positive"]
     assert rows[0].metadata["outcome"] == "refused"
+
+
+# --- accept-risk protocol and my recent scans ---------------------------------------------------------
+
+
+def _set_risk_mode(mode):
+    from app.services import workspace_settings_service
+
+    _run(workspace_settings_service.update_workspace_settings(risk_acceptance_review_mode=mode))
+
+
+def _set_severity(vid, severity):
+    async def _do():
+        v = await Vulnerability.get(vid)
+        v.current_severity = severity
+        await v.save()
+
+    _run(_do())
+
+
+PLAN = "Upgrade the parser next sprint; blocked on the vendor release, lands by the 14th."
+
+
+def _terms(client, token, vid):
+    out = _call(client, token, "get_risk_acceptance_terms", vulnerability_id=vid)
+    assert "__error__" not in out, out
+    return out
+
+
+def _accept(client, token, vid, terms, **over):
+    args = {
+        "vulnerability_id": vid,
+        "terms_token": terms["terms_token"],
+        "justification": PLAN,
+        "developer_confirmed_due_date": terms["due_date"],
+        "needs_more_time": False,
+    }
+    args.update(over)
+    return _call(client, token, "request_risk_acceptance", **args)
+
+
+def test_terms_then_request_goes_pending_with_the_window(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    terms = _terms(client, token, vid)
+    assert terms["severity"] == "high" and terms["window_days"] == 30 and terms["max_days"] == 180
+    assert terms["extension_max_days"] == 150 and terms["review_mode"] == "pre_approval"
+    assert terms["can_request"] is True and terms["cannot_request_reason"] is None
+    assert "Do not invent answers" in terms["agent_instructions"]
+    out = _accept(client, token, vid, terms)
+    assert out["review_status"] == "pending" and out["exempt"] is False and out["outcome"] == "sent for review"
+    assert out["due_date"] == terms["due_date"] and out["extension_status"] is None
+    v = _run(Vulnerability.get(vid))
+    assert v.review.kind == "accepted_risk" and v.review.window_days == 30
+
+
+def test_request_with_review_off_is_accepted_at_once(client, owner):
+    headers, token = owner
+    _set_risk_mode("off")
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    out = _accept(client, token, vid, _terms(client, token, vid))
+    assert out["review_status"] == "accepted" and out["exempt"] is True and out["outcome"] == "accepted, review off"
+
+
+def test_request_with_an_extension_records_it(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    terms = _terms(client, token, vid)
+    out = _accept(client, token, vid, terms, needs_more_time=True, extension_days=20,
+                  extension_justification="Vendor fix ships after the freeze; the upgrade lands then.")
+    assert out["extension_status"] == "pending"
+    assert _run(Vulnerability.get(vid)).review.extension.requested_days == 20
+
+
+def test_request_is_refused_without_the_terms_call_and_nothing_is_written(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    terms = _terms(client, token, vid)
+    for bad in ("", "not-a-jwt"):
+        out = _accept(client, token, vid, terms, terms_token=bad)
+        assert "Call get_risk_acceptance_terms first" in out["__error__"]
+    assert _run(Vulnerability.get(vid)).review is None
+
+
+def test_terms_token_is_bound_to_user_and_finding_and_expires(client, owner):
+    from app.core import security
+
+    headers, token = owner
+    mine = _project(client, headers)
+    _seed(mine["id"])
+    other = _project(client, headers, "Beta")
+    _seed(other["id"])
+    vid, other_vid = _vuln_id(mine["id"]), _vuln_id(other["id"])
+    # another finding's token
+    out = _accept(client, token, vid, _terms(client, token, other_vid))
+    assert "Call get_risk_acceptance_terms first" in out["__error__"]
+    # an expired token
+    terms = _terms(client, token, vid)
+    claims = security.decode_token(terms["terms_token"])
+    expired = security._encode({**claims, "exp": datetime.now(timezone.utc) - timedelta(minutes=1)})
+    assert "Call get_risk_acceptance_terms first" in _accept(client, token, vid, terms, terms_token=expired)["__error__"]
+    # a different user's token (same finding id, wrong sub) and a token of another type
+    wrong_user = security._encode({**claims, "sub": "0" * 24})
+    assert "Call get_risk_acceptance_terms first" in _accept(client, token, vid, terms, terms_token=wrong_user)["__error__"]
+    wrong_type = security._encode({**claims, "type": "access"})
+    assert "Call get_risk_acceptance_terms first" in _accept(client, token, vid, terms, terms_token=wrong_type)["__error__"]
+    assert _run(Vulnerability.get(vid)).review is None
+
+
+def test_confirmed_date_and_changed_terms_are_refused(client, owner):
+    from app.core import security
+
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    terms = _terms(client, token, vid)
+    out = _accept(client, token, vid, terms, developer_confirmed_due_date="2020-01-01")
+    assert f"does not match the due date {terms['due_date']}" in out["__error__"]
+    claims = security.decode_token(terms["terms_token"])
+    stale = security._encode({**claims, "due": "2020-01-01"})
+    assert "The terms changed" in _accept(client, token, vid, terms, terms_token=stale)["__error__"]
+    assert _run(Vulnerability.get(vid)).review is None
+
+
+def test_needs_more_time_rules(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    terms = _terms(client, token, vid)
+    assert "needs_more_time is true" in _accept(client, token, vid, terms, needs_more_time=True)["__error__"]
+    out = _accept(client, token, vid, terms, extension_days=5, extension_justification="because reasons here")
+    assert "needs_more_time is false" in out["__error__"]
+    # missing the flag entirely is a schema error, not a default
+    r = _rpc(client, token, "tools/call", {"name": "request_risk_acceptance", "arguments": {
+        "vulnerability_id": vid, "terms_token": terms["terms_token"], "justification": PLAN,
+        "developer_confirmed_due_date": terms["due_date"]}})
+    assert r.json()["result"]["isError"] is True
+    assert _run(Vulnerability.get(vid)).review is None
+
+
+def test_no_headroom_refuses_an_extension(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    _set_severity(vid, "low")  # low window 180 = the 180-day cap
+    terms = _terms(client, token, vid)
+    assert terms["extension_max_days"] == 0
+    out = _accept(client, token, vid, terms, needs_more_time=True, extension_days=5,
+                  extension_justification="Need a few more days for the vendor fix.")
+    assert "No extra time is available" in out["__error__"] and "180-day limit" in out["__error__"]
+    assert _run(Vulnerability.get(vid)).review is None
+
+
+def test_short_justification_is_refused(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    out = _accept(client, token, vid, _terms(client, token, vid), justification="x" * 39)
+    assert "40" in out["__error__"]
+    assert _run(Vulnerability.get(vid)).review is None
+
+
+def test_viewer_and_non_member_are_refused(client, owner):
+    from app.models.project_member import ProjectMember
+
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    # a stranger who cannot see the project gets the same answer as for a missing id
+    stranger_headers = _user(client, "stranger2@zerostrike.dev")
+    _, stranger_tokens = _connect(client, stranger_headers)
+    st = stranger_tokens["access_token"]
+    refused = _call(client, st, "get_risk_acceptance_terms", vulnerability_id=vid)
+    absent = _call(client, st, "get_risk_acceptance_terms", vulnerability_id=MISSING)
+    assert refused == absent and refused["__error__"].endswith("Vulnerability not found")
+    # a viewer member reads the terms (can_request false) but cannot request
+    viewer_headers = _user(client, "viewer2@zerostrike.dev")
+    _, viewer_tokens = _connect(client, viewer_headers)
+    vt = viewer_tokens["access_token"]
+
+    async def _add():
+        u = await User.find_one(User.email == "viewer2@zerostrike.dev")
+        now = datetime.now(timezone.utc)
+        await ProjectMember(project_id=project["id"], user_id=str(u.id), invited_email=u.email, role="viewer",
+                            invited_by="x", invited_at=now, accepted_at=now).insert()
+
+    _run(_add())
+    terms = _terms(client, vt, vid)
+    assert terms["can_request"] is False and "read-only" in terms["cannot_request_reason"]
+    assert "read-only" in _accept(client, vt, vid, terms)["__error__"]
+    assert _run(Vulnerability.get(vid)).review is None
+
+
+def test_open_review_blocks_a_second_request(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    terms = _terms(client, token, vid)
+    _accept(client, token, vid, terms)
+    again = _terms(client, token, vid)
+    assert again["can_request"] is False and again["existing_review_status"] == "pending"
+    assert "already open" in _accept(client, token, vid, again)["__error__"]
+
+
+def test_terms_token_never_reaches_the_audit_row(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+    _seed(project["id"])
+    vid = _vuln_id(project["id"])
+    terms = _terms(client, token, vid)
+    _accept(client, token, vid, terms)
+    rows = [a for a in _audit_rows("MCP tool called") if a.target_id == "request_risk_acceptance"]
+    assert rows and rows[0].project_id == project["id"] and rows[0].metadata["outcome"] == "ok"
+    assert "terms_token" not in rows[0].metadata["arguments"]
+    assert terms["terms_token"] not in json.dumps(rows[0].metadata, default=str)
+
+
+def _scan_at(project_id, days_ago, status="completed"):
+    async def _do():
+        created = datetime.now(timezone.utc) - timedelta(days=days_ago)
+        s = Scan(project_id=project_id, scan_type="cicd", status=status, created_at=created, updated_at=created,
+                 git_commit="abcdef0123456789")
+        await s.insert()
+        return str(s.id)
+
+    return _run(_do())
+
+
+def test_recent_scans_are_scoped_windowed_and_paged(client, owner):
+    headers, token = owner
+    mine = _project(client, headers)
+    other = _user(client, "stranger3@zerostrike.dev")
+    theirs = _project(client, other, "Theirs")
+    new = _scan_at(mine["id"], 1)
+    _scan_at(mine["id"], 16)
+    _scan_at(theirs["id"], 1)
+    out = _call(client, token, "list_my_recent_scans")
+    assert [i["scan_id"] for i in out["items"]] == [new]
+    assert out["total"] == 1 and out["has_more"] is False
+    row = out["items"][0]
+    assert row["project_name"] == "Alpha" and row["git_commit"] == "abcdef012345" and "finding_count" in row
+    assert _call(client, token, "list_my_recent_scans", days=16)["__error__"].endswith("days must be 1 to 15")
+    assert _call(client, token, "list_my_recent_scans", days=0)["__error__"].endswith("days must be 1 to 15")
+    assert _call(client, token, "list_my_recent_scans", project_id=theirs["id"])["__error__"].endswith("Project not found")
+    assert _call(client, token, "list_my_recent_scans", project_id=mine["id"], status="failed")["total"] == 0
+
+
+def test_recent_scans_limit_caps_at_100_and_reports_has_more(client, owner):
+    headers, token = owner
+    project = _project(client, headers)
+
+    async def _many():
+        now = datetime.now(timezone.utc)
+        await Scan.insert_many(
+            [Scan(project_id=project["id"], scan_type="cicd", status="completed", created_at=now, updated_at=now)
+             for _ in range(105)]
+        )
+
+    _run(_many())
+    page = _call(client, token, "list_my_recent_scans", limit=500)
+    assert page["returned"] == 100 and page["total"] == 105 and page["has_more"] is True
+    rest = _call(client, token, "list_my_recent_scans", limit=500, offset=100)
+    assert rest["returned"] == 5 and rest["has_more"] is False

@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -97,7 +98,7 @@ export function BatchApproveBar({
       </div>
 
       <Dialog open={confirm} onOpenChange={setConfirm}>
-        <DialogContent>
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>
               Create one pull request for {selected.length} fix{selected.length === 1 ? "" : "es"}?
@@ -108,20 +109,22 @@ export function BatchApproveBar({
               merge the PR yourself after review.
             </DialogDescription>
           </DialogHeader>
-          <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border bg-muted/20 p-2 font-mono text-xs">
-            {files.map((f) => (
-              <li key={f} className="truncate">
-                {f}
-              </li>
-            ))}
-          </ul>
-          {/* The apply job re-scans the combined diff. Saying so up front is what makes a partial
-              result readable later instead of looking like a silent failure. */}
-          <p className="rounded-md border border-severity-medium/30 bg-severity-medium/5 px-3 py-2 text-sm">
-            Unless re-scan is turned off in Auto-Fix settings, each patch is re-scanned before the PR is
-            opened. Any fix that fails that check is left out of the PR and sent back for manual review —
-            it does not block the others.
-          </p>
+          <DialogBody>
+            <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border bg-muted/20 p-2 font-mono text-xs">
+              {files.map((f) => (
+                <li key={f} className="truncate">
+                  {f}
+                </li>
+              ))}
+            </ul>
+            {/* The apply job re-scans the combined diff. Saying so up front is what makes a partial
+                result readable later instead of looking like a silent failure. */}
+            <p className="rounded-md border border-severity-medium/30 bg-severity-medium/5 px-3 py-2 text-sm">
+              Unless re-scan is turned off in Auto-Fix settings, each patch is re-scanned before the PR is
+              opened. Any fix that fails that check is left out of the PR and sent back for manual review —
+              it does not block the others.
+            </p>
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(false)}>
               Cancel

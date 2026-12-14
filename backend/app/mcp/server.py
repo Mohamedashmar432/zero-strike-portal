@@ -14,12 +14,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from beanie import PydanticObjectId
+from beanie.operators import In
+from fastapi import HTTPException
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from app.core.config import settings
+from app.core.timeutils import as_utc
 from app.db.mongo import get_database
 from app.mcp.auth import McpAuthMiddleware, current_principal
 from app.models.ai_fix_proposal import AIFixProposal
@@ -33,7 +36,9 @@ from app.models.project_member import ProjectMember
 from app.models.scan import Scan
 from app.models.scan_engine import CustomRule, RulePackVersion
 from app.models.system_log import SystemLog
+from app.models.review_message import ReviewMessage
 from app.models.user import User
+from app.models.user_activity_day import UserActivityDay
 from app.models.vulnerability import Vulnerability
 from app.models.webhook_channel import WebhookChannel
 from app.routers import compliance as compliance_router
@@ -47,10 +52,13 @@ from app.services import (
     cloud_scan_service,
     data_management_service,
     digest_service,
+    finding_review_service,
     live_alert_service,
     operations_service,
+    project_insights_service,
     project_repo_service,
     project_stats_service,
+    risk_acknowledgement_service,
     scan_engine_service,
     scanner_status_service,
     system_metrics,
@@ -854,7 +862,7 @@ async def list_vulnerabilities(
 
 @_safe_tool
 async def list_finding_reviews(status: str = "pending", limit: int = 50) -> dict[str, Any]:
-    """The admin review queue of false-positive / accepted-risk requests. status: pending | accepted | rejected | revoked."""
+    """The admin review queue of false-positive / accepted-risk requests. status: pending | provisional (auto-approved, exempt, awaiting confirmation) | in_review | accepted | rejected | revoked | expired. Each item carries the remediation window and any extension request; the HTTP queue pseudo-statuses (needs_action, extension_pending, ending_soon) are not available here."""
     if status not in finding_reviews_router._STATUSES:
         raise ToolError(f"status must be one of: {', '.join(finding_reviews_router._STATUSES)}")
     q = Vulnerability.find({"review.status": status})
@@ -1188,11 +1196,418 @@ async def list_api_keys(project_id: str, limit: int = 50) -> dict[str, Any]:
     }
 
 
+# Project review, audit and membership reads --------------------------------------------------------
+
+
+def _mask(email: str | None) -> str | None:
+    return risk_acknowledgement_service.mask_email(email) if email else None
+
+
+async def _masked_emails(user_ids) -> dict[str, str]:
+    """user id -> masked email, for the ids that resolve to a user."""
+    valid = [PydanticObjectId(u) for u in {u for u in user_ids if u} if PydanticObjectId.is_valid(u)]
+    users = await User.find(In(User.id, valid)).to_list() if valid else []
+    return {str(u.id): risk_acknowledgement_service.mask_email(u.email) for u in users}
+
+
+def _extension_row(e, masked: dict[str, str]) -> dict[str, Any]:
+    return {
+        "status": e.status,
+        "requested_days": e.requested_days,
+        "granted_days": e.granted_days,
+        "justification": _text(e.justification),
+        "requested_by": masked.get(e.requested_by_user_id),
+        "requested_at": e.requested_at,
+        "decided_by": masked.get(e.decided_by_user_id or ""),
+        "decided_at": e.decided_at,
+        "decision_comment": _text(e.decision_comment),
+    }
+
+
+@_safe_tool
+async def get_finding_review(vulnerability_id: str) -> dict[str, Any]:
+    """One finding's exemption request (false positive or accepted risk): who asked and when, the justification, the admin decision, the remediation window and due date, any request for more time with its history, and the conversation (message count plus the last 20 messages). People are masked emails; every free text is redacted and clipped. No code snippet is included."""
+    v = await _oid_doc(Vulnerability, vulnerability_id, "vulnerability")
+    project = await Project.get(v.project_id)
+    r = v.review
+    out: dict[str, Any] = {
+        "vulnerability_id": str(v.id),
+        "project_id": v.project_id,
+        "project_name": project.name if project else None,
+        "rule": v.current_rule_name or v.current_rule_id,
+        "file": v.current_location.file if v.current_location else None,
+        "severity": v.current_severity,
+        "kind_of_finding": v.current_kind,
+        "status": v.status,
+        "review": None,
+    }
+    if r is None:
+        return out
+    history = list(r.extension_history)
+    messages = (
+        await ReviewMessage.find(ReviewMessage.vulnerability_id == str(v.id), ReviewMessage.review_id == r.id)
+        .sort("-created_at")
+        .limit(20)
+        .to_list()
+    )
+    messages.reverse()
+    masked = await _masked_emails(
+        [r.requested_by_user_id, r.reviewed_by_user_id]
+        + [e.requested_by_user_id for e in history + ([r.extension] if r.extension else [])]
+        + [e.decided_by_user_id for e in history + ([r.extension] if r.extension else [])]
+        + [m.author_user_id for m in messages]
+    )
+    max_days = (await workspace_settings_service.get_workspace_settings()).risk_acceptance_max_days
+    headroom, unavailable = finding_review_service.extension_headroom(r, max_days, datetime.now(timezone.utc))
+    out["review"] = {
+        "id": r.id,
+        "kind": r.kind,
+        "status": r.status,
+        "exempt": r.exempt,
+        "awaiting": r.awaiting,
+        "file": r.file_path,
+        "requested_by": masked.get(r.requested_by_user_id),
+        "requested_at": r.requested_at,
+        "request_comment": _text(r.request_comment),
+        "reviewed_by": masked.get(r.reviewed_by_user_id or ""),
+        "reviewed_at": r.reviewed_at,
+        "review_comment": _text(r.review_comment),
+        "severity_at_request": r.severity_at_request,
+        "window_days": r.window_days,
+        "due_date": r.requested_expires_at,
+        "accepted_until": r.expires_at,
+        "extension_max_days": headroom,
+        "extension_unavailable_reason": unavailable,
+        "extension": _extension_row(r.extension, masked) if r.extension else None,
+        "extension_history": [_extension_row(e, masked) for e in history],
+        "thread": {
+            "message_count": r.message_count,
+            "last_message_at": r.last_message_at,
+            "messages": [
+                {
+                    "at": m.created_at,
+                    "side": m.author_side,
+                    "author": masked.get(m.author_user_id),
+                    "body": _clip(m.body, 500),
+                }
+                for m in messages
+            ],
+        },
+    }
+    return out
+
+
+@_safe_tool
+async def list_project_reviews(
+    project_id: str, status: str = "all", kind: str | None = None, limit: int = 50, offset: int = 0
+) -> dict[str, Any]:
+    """One project's exemption requests, newest first. status: all | pending | provisional | in_review | accepted | rejected | revoked | expired; kind: false_positive | accepted_risk. Requester and reviewer are masked emails. Pages via limit (max 200) + offset; the result reports total, returned, offset and has_more."""
+    await _oid_doc(Project, project_id, "project")
+    if status != "all" and status not in finding_reviews_router._STATUSES:
+        raise ToolError(f"status must be all or one of: {', '.join(finding_reviews_router._STATUSES)}")
+    if kind is not None and kind not in ("false_positive", "accepted_risk"):
+        raise ToolError("kind must be false_positive or accepted_risk")
+    query: dict[str, Any] = {"project_id": project_id}
+    query["review.status"] = status if status != "all" else {"$exists": True, "$ne": None}
+    if kind:
+        query["review.kind"] = kind
+    q = Vulnerability.find(query)
+    skip = max(0, int(offset))
+    total = await q.count()
+    rows = await q.sort("-review.requested_at").skip(skip).limit(_cap(limit)).to_list()
+    masked = await _masked_emails([x for v in rows for x in (v.review.requested_by_user_id, v.review.reviewed_by_user_id)])
+    items = []
+    for v in rows:
+        r = v.review
+        items.append(
+            {
+                "vulnerability_id": str(v.id),
+                "rule": v.current_rule_name or v.current_rule_id,
+                "file": r.file_path,
+                "severity": v.current_severity,
+                "kind": r.kind,
+                "status": r.status,
+                "exempt": r.exempt,
+                "requested_by": masked.get(r.requested_by_user_id),
+                "requested_at": r.requested_at,
+                "reviewed_by": masked.get(r.reviewed_by_user_id or ""),
+                "reviewed_at": r.reviewed_at,
+                "due_or_until": r.expires_at or r.requested_expires_at,
+                "extension_status": r.extension.status if r.extension else None,
+            }
+        )
+    return {**_paged(total, skip, rows), "items": items}
+
+
+@_safe_tool
+async def get_project_audit_trail(
+    project_id: str,
+    since: str | None = None,
+    until: str | None = None,
+    days: int = 7,
+    category: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """One project's audit overview for a window: KPIs, who was active (masked emails, actions, scans started, errors), and the audit timeline newest first. Window = since (inclusive) / until (exclusive) ISO-8601, else the last `days` (1 to 366). category: privilege | project | admin. Timeline pages via limit (max 200) + offset; the result reports timeline_total, dropped and truncated."""
+    project = await _oid_doc(Project, project_id, "project")
+    if category is not None and category not in ("privilege", "project", "admin"):
+        raise ToolError("category must be privilege, project or admin")
+    start, end = _iso(since, "since"), _iso(until, "until")
+    if start is None and end is None:
+        if not 1 <= days <= 366:
+            raise ToolError("days must be 1 to 366")
+        end = datetime.now(timezone.utc)
+        start = end - timedelta(days=days)
+    try:
+        start, end = project_insights_service.window(start, end)
+    except HTTPException as e:
+        raise ToolError(str(e.detail)) from e
+    overview = await project_insights_service.audit_overview(
+        project, start, end, category=category, limit=_cap(limit), offset=max(0, int(offset))
+    )
+    out = overview.model_dump(mode="json")
+    return {
+        "project_id": out["project_id"],
+        "name": out["name"],
+        "since": out["since"],
+        "until": out["until"],
+        "active_now_minutes": out["active_now_minutes"],
+        "kpis": out["kpis"],
+        "users": [{**u, "email": _mask(u["email"])} for u in out["users"]],
+        "timeline": [{**e, "actor_email": _mask(e["actor_email"])} for e in out["timeline"]],
+        "timeline_total": out["timeline_total"],
+        "limit": out["limit"],
+        "offset": out["offset"],
+        "dropped": out["dropped"],
+        "truncated": out["truncated"],
+    }
+
+
+@_safe_tool
+async def list_project_members(project_id: str) -> dict[str, Any]:
+    """A project's members and pending invites. Members: masked email, name, role, accepted, joined_at, last_seen_at, active_now (seen in the last 15 minutes as a member) and active_days_30 (distinct days active in the last 30). Pending invites: masked email and invited_at only, never an invite token."""
+    await _oid_doc(Project, project_id, "project")
+    rows = await ProjectMember.find(ProjectMember.project_id == project_id).to_list()
+    uids = [m.user_id for m in rows if m.user_id]
+    valid = [PydanticObjectId(u) for u in uids if PydanticObjectId.is_valid(u)]
+    users = {str(u.id): u for u in await User.find(In(User.id, valid)).to_list()} if valid else {}
+    now = datetime.now(timezone.utc)
+    active_cut = now - timedelta(minutes=project_insights_service.ACTIVE_NOW_MINUTES)
+    first_day = (now - timedelta(days=29)).strftime("%Y-%m-%d")
+    last_seen: dict[str, datetime] = {}
+    days_active: dict[str, int] = {}
+    async for a in UserActivityDay.get_pymongo_collection().find(
+        {"user_id": {"$in": uids}, "project_ids": project_id, "day": {"$gte": first_day}},
+        {"user_id": 1, "last_seen_at": 1},
+    ):
+        days_active[a["user_id"]] = days_active.get(a["user_id"], 0) + 1
+        seen = as_utc(a["last_seen_at"])
+        if a["user_id"] not in last_seen or seen > last_seen[a["user_id"]]:
+            last_seen[a["user_id"]] = seen
+    members, pending = [], []
+    for m in rows:
+        if not m.user_id:
+            pending.append({"invited_email": _mask(m.invited_email), "invited_at": m.invited_at})
+            continue
+        u = users.get(m.user_id)
+        seen = last_seen.get(m.user_id)
+        members.append(
+            {
+                "user_id": m.user_id,
+                "email": _mask(u.email if u else m.invited_email),
+                "name": u.name if u else None,
+                "role": m.role,
+                "accepted": m.accepted_at is not None,
+                "joined_at": m.accepted_at or m.invited_at,
+                "last_seen_at": seen or (as_utc(u.last_seen_at) if u and u.last_seen_at else None),
+                "active_now": bool(seen and seen >= active_cut),
+                "active_days_30": days_active.get(m.user_id, 0),
+            }
+        )
+    return {"project_id": project_id, "members": members, "pending_invites": pending}
+
+
+# Progress ---------------------------------------------------------------------------------------
+
+_PROGRESS_NOTES = [
+    "Counts reflect current state; a later reopen removes a past fix (a reopen clears the fixed date and only the "
+    "latest reopen per finding is stored).",
+    "fixed = resolved with reason 'fixed' and resolved_at in the period. fixed_by_scan means a later scan no longer "
+    "reported it (scanner-verified); fixed_manual means a person marked it fixed. dismissed (false positive, "
+    "duplicate, won't fix, not reproducible) is never counted as fixed.",
+    "risk_accepted counts admin-confirmed accepted risks decided in the period; a provisional (auto-approved) one has "
+    "no decision date yet and is not counted. It is not a fix.",
+    "first_seen_at is when the portal first saw a finding, not when it was introduced: mttr_days is time from first "
+    "detection to fix.",
+    "Periods are UTC. A period that starts before data_since (the earliest finding the portal holds) is marked "
+    "partial_period.",
+    "Nothing is interpolated or estimated; a period with no completed scan reports scanner-verified fixes as 0.",
+]
+_PROGRESS_METRICS = ("fixed", "dismissed", "risk_accepted", "new", "reopened", "net_change")
+
+
+def _progress_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _progress_periods(now: datetime) -> dict[str, tuple[datetime, datetime]]:
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    this_week = day - timedelta(days=day.weekday())
+    this_month = day.replace(day=1)
+    last_month = (this_month - timedelta(days=1)).replace(day=1)
+    return {
+        "this_week": (this_week, now),
+        "last_week": (this_week - timedelta(days=7), this_week),
+        "this_month": (this_month, now),
+        "last_month": (last_month, this_month),
+    }
+
+
+async def _period_progress(project_id: str, start: datetime, end: datetime, data_since: datetime | None) -> dict:
+    vuln_col = Vulnerability.get_pymongo_collection()
+    window = {"$gte": start, "$lt": end}
+    base = {"project_id": project_id}
+    fixed_q = {**base, "status": "resolved", "resolution_reason": "fixed", "resolved_at": window}
+    fixed_rows = await vuln_col.find(fixed_q, {"resolved_at": 1, "first_seen_at": 1, "fixed_scan_id": 1}).to_list(length=None)
+    scans = {"total": 0, "completed": 0, "failed": 0, "other": 0, "by_type": {}}
+    async for g in Scan.get_pymongo_collection().aggregate(
+        [
+            {"$match": {"project_id": project_id, "created_at": window}},
+            {"$group": {"_id": {"s": "$status", "t": "$scan_type"}, "n": {"$sum": 1}}},
+        ]
+    ):
+        n = g["n"]
+        scans["total"] += n
+        bucket = g["_id"]["s"] if g["_id"]["s"] in ("completed", "failed") else "other"
+        scans[bucket] += n
+        scans["by_type"][g["_id"]["t"]] = scans["by_type"].get(g["_id"]["t"], 0) + n
+    by_scan = sum(1 for r in fixed_rows if r.get("fixed_scan_id"))
+    notes: list[str] = []
+    if scans["completed"] == 0:
+        by_scan = 0
+        notes.append("No completed scan in this period, so no scanner-verified fixes were possible.")
+    durations = sorted(
+        (as_utc(r["resolved_at"]) - as_utc(r["first_seen_at"])).total_seconds() / 86400
+        for r in fixed_rows
+        if r.get("resolved_at") and r.get("first_seen_at")
+    )
+    mttr = None
+    if durations:
+        mid = len(durations) // 2
+        median = durations[mid] if len(durations) % 2 else (durations[mid - 1] + durations[mid]) / 2
+        mttr = {"mean": round(sum(durations) / len(durations), 2), "median": round(median, 2)}
+    dismissed = await vuln_col.count_documents(
+        {**base, "status": "resolved", "resolution_reason": {"$nin": [None, "fixed"]}, "resolved_at": window}
+    )
+    risk_accepted = await vuln_col.count_documents(
+        {**base, "review.kind": "accepted_risk", "review.exempt": True, "review.reviewed_at": window}
+    )
+    new = await vuln_col.count_documents({**base, "first_seen_at": window})
+    reopened = await vuln_col.count_documents({**base, "reopened_at": window})
+    return {
+        "since": start,
+        "until": end,
+        "partial_period": data_since is None or as_utc(data_since) > start,
+        "fixed": len(fixed_rows),
+        "fixed_by_scan": by_scan,
+        "fixed_manual": len(fixed_rows) - by_scan,
+        "dismissed": dismissed,
+        "risk_accepted": risk_accepted,
+        "new": new,
+        "reopened": reopened,
+        "net_change": new - len(fixed_rows) - dismissed,
+        "scans": scans,
+        "mttr_days": mttr,
+        "mttr_sample": len(durations),
+        "notes": notes,
+    }
+
+
+def _trend(this: dict, last: dict) -> dict[str, dict]:
+    out = {}
+    for m in _PROGRESS_METRICS:
+        a, b = this[m], last[m]
+        out[m] = {
+            "this": a,
+            "last": b,
+            "delta": a - b,
+            "delta_percent": round((a - b) / b * 100, 1) if b > 0 else None,
+        }
+    return out
+
+
+async def _project_progress(project: Project, stats, now: datetime) -> dict[str, Any]:
+    pid = str(project.id)
+    vuln_col = Vulnerability.get_pymongo_collection()
+    first = await vuln_col.find({"project_id": pid}, {"first_seen_at": 1}).sort("first_seen_at", 1).limit(1).to_list(1)
+    data_since = first[0]["first_seen_at"] if first else None
+    periods = {
+        name: await _period_progress(pid, a, b, data_since) for name, (a, b) in _progress_periods(now).items()
+    }
+    last_scan = await Scan.find(Scan.project_id == pid).sort("-created_at").first_or_none()
+    severity = stats.current_findings_by_severity.model_dump() if stats else {}
+    return {
+        "project_id": pid,
+        "name": project.name,
+        "data_since": data_since,
+        "snapshot": {
+            "open_by_severity": severity,
+            "open_total": stats.current_findings if stats else 0,
+            "exempt_now": await vuln_col.count_documents({"project_id": pid, "review.exempt": True}),
+            "last_scan_at": last_scan.created_at if last_scan else None,
+            "last_scan_status": last_scan.status if last_scan else None,
+        },
+        "periods": periods,
+        "trend": {
+            "week": _trend(periods["this_week"], periods["last_week"]),
+            "month": _trend(periods["this_month"], periods["last_month"]),
+        },
+    }
+
+
+@_safe_tool
+async def get_project_progress(project_id: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """How a project is progressing: findings fixed, dismissed, risk-accepted, new and reopened this week, last week, this month and last month (UTC; weeks start Monday), with scan counts, mean and median time from first detection to fix, week-over-week and month-over-month trend, and the current open counts by severity. Give project_id for one project, or omit it for every project (most open critical, then high, first; pages via limit max 200 + offset, with total, returned, offset and has_more). Honest limits, repeated in `notes`: counts reflect current state, so a fix later reopened drops out of its period; first_seen_at is first detection, not introduction; nothing is estimated for a period with no completed scan."""
+    now = _progress_now()
+    principal = current_principal.get()
+    user = await User.get(principal.user_id) if principal else None
+    if project_id:
+        project = await _oid_doc(Project, project_id, "project")
+        projects, total, skip = [project], 1, 0
+        all_stats = await project_stats_service.get_projects_stats(user, [project_id])
+    else:
+        everything = await Project.find_all().to_list()
+        all_stats = await project_stats_service.get_projects_stats(user, [str(p.id) for p in everything])
+
+        def _key(p: Project) -> tuple[int, int]:
+            sev = all_stats.get(str(p.id))
+            counts = sev.current_findings_by_severity if sev else None
+            return (-(counts.critical if counts else 0), -(counts.high if counts else 0))
+
+        everything.sort(key=_key)
+        total, skip = len(everything), max(0, int(offset))
+        projects = everything[skip : skip + _cap(limit)]
+    items = [await _project_progress(p, all_stats.get(str(p.id)), now) for p in projects]
+    return {
+        "timezone": "UTC",
+        "as_of": now,
+        "period_bounds": {
+            name: {"since": a, "until": b} for name, (a, b) in _progress_periods(now).items()
+        },
+        **_paged(total, skip, projects),
+        "items": items,
+        "notes": _PROGRESS_NOTES,
+    }
+
+
 NEW_TOOLS = [
     list_scan_rules, list_noisy_rules, get_scan_rule, get_rule_pack, list_scans, list_scan_reports, get_scan, list_findings,
     get_finding, list_vulnerabilities, list_finding_reviews, list_compliance_audits, get_compliance_audit,
     list_fix_proposals, list_remediation_jobs, get_ai_usage, get_ai_budgets, list_users,
     list_webhook_channels, get_digest_status, get_live_alert_status, get_project, list_api_keys,
+    get_finding_review, list_project_reviews, get_project_audit_trail, list_project_members,
+    get_project_progress,
 ]
 
 

@@ -1,15 +1,26 @@
 import { apiFetch } from "./client";
 
+export type ReviewMode = "post_review" | "pre_approval" | "off";
+
 /** Which findings an audit counts as evidence. */
 export type ComplianceAuditScope = "latest" | "history";
+
+export type RiskAcceptanceWindows = { critical: number; high: number; medium: number; low: number };
 
 /** Workspace-wide defaults (portal admin writes, any signed-in user reads). */
 export interface WorkspaceSettings {
   default_report_template: string;
   project_byok_enabled: boolean;
-  /** Admin-only, no project twin: a member's false positive / accepted risk waits for an admin when true. */
+  /** Admin-only, no project twin. post_review: auto-approve then an admin reviews; pre_approval: admin first; off. */
+  false_positive_review_mode: ReviewMode;
+  /** Admin-only, independent of the false-positive mode. */
+  risk_acceptance_review_mode: ReviewMode;
+  /** Admin-only, no project twin: no initial window or extension may end later than this many days from today. 1-365. */
+  risk_acceptance_max_days: number;
+  /** Remediation due date windows (days) by severity; read by every signed-in user. Info and unknown count as low. */
+  risk_acceptance_windows: RiskAcceptanceWindows;
+  /** Derived read-only (mode != off); kept by the backend for old clients. */
   finding_review_required: boolean;
-  /** Admin-only, independent of the false-positive switch: an accepted-risk request waits for an admin when true. */
   risk_acceptance_review_required: boolean;
   /** Admin-only; a project may only tighten it. True: alert emails carry a portal link, never a PDF/CSV attachment. */
   alert_emails_link_only: boolean;
@@ -61,8 +72,10 @@ export type WorkspaceSettingsUpdate = Partial<
     | "retention_scan_days"
     | "retention_report_raw_days"
     | "signup_requires_approval"
-    | "finding_review_required"
-    | "risk_acceptance_review_required"
+    | "false_positive_review_mode"
+    | "risk_acceptance_review_mode"
+    | "risk_acceptance_max_days"
+    | "risk_acceptance_windows"
     | "alert_emails_link_only"
     | "mfa_required_for_admins"
     | "user_mcp_enabled"

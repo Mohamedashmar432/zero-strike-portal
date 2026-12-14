@@ -48,6 +48,7 @@ async def _tag_false_positive(project_id: str, fingerprint: str) -> None:
     v.review = FindingReview(
         kind="false_positive",
         status="accepted",
+        exempt=True,
         file_path=v.current_location.file,
         requested_by_user_id="u1",
         requested_at=now,

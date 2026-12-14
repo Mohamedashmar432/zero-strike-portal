@@ -19,7 +19,15 @@ import structlog
 from beanie import PydanticObjectId
 from beanie.operators import In
 
-from app.core.notification_events import BY_KEY, DEFAULT_EMAIL, DEFAULT_IN_APP
+from app.core.notification_events import (
+    ALWAYS_IN_APP,
+    BY_KEY,
+    CATEGORIES,
+    DEFAULT_EMAIL,
+    DEFAULT_IN_APP,
+    category_of,
+    keys_in_category,
+)
 from app.models.notification import Notification, NotificationSeverity
 from app.models.project_member import ProjectMember
 from app.models.user import User
@@ -42,7 +50,10 @@ def wants(user: User, event_key: str, channel: str) -> bool:
 
     `None` on the user means they never touched their preferences, so the catalog default
     applies. An explicit empty list means they turned everything off and must stay off.
+    An `always_in_app` event reaches the portal regardless; email still honours preference.
     """
+    if channel != "email" and event_key in ALWAYS_IN_APP:
+        return True
     if channel == "email":
         chosen = user.notify_email if user.notify_email is not None else DEFAULT_EMAIL
     else:
@@ -53,6 +64,10 @@ def wants(user: User, event_key: str, channel: str) -> bool:
 async def _recipients(event_key: str, project_id: str | None) -> list[User]:
     """Who is eligible for this event, before per-user preferences are applied."""
     event = BY_KEY[event_key]
+    if event.audience == "all":
+        return await User.find(
+            User.is_active == True, User.approval_status == "approved"  # noqa: E712
+        ).to_list()
     if event.audience == "admin":
         # An admin still awaiting signup approval is not yet trusted with operational alerts.
         return await User.find(
@@ -102,6 +117,11 @@ async def notify(
     try:
         if event_key not in BY_KEY:
             logger.error("unknown notification event", event_key=event_key)
+            return 0
+        if BY_KEY[event_key].audience == "all":
+            # Everyone-events reach users only through an approved broadcast (broadcast_service). Refusing
+            # here, not just at the routes, is what makes an unapproved mass send impossible from any path.
+            logger.error("refused notify() for an all-users event; use a broadcast", event_key=event_key)
             return 0
 
         # Webhook/mailbox alerts are independent of who has an account or what they subscribed to.
@@ -180,7 +200,11 @@ async def _send_emails(
         for address in addresses:
             try:
                 email_service.send_email(address, subject, text, html)
-            except Exception:
+            except Exception as exc:
+                if email_service.is_recipient_refusal(exc):
+                    # One bad mailbox is not "outbound email is failing": log it, do not alert admins.
+                    logger.warning("notification email refused for one recipient", error_type=type(exc).__name__)
+                    continue
                 failures += 1
                 logger.warning("notification email failed", exc_info=True)
         return failures
@@ -195,13 +219,17 @@ async def _send_emails(
         await report_email_failure("notification")
 
 
-async def report_email_failure(context: str) -> None:
+async def report_email_failure(context: str, exc: BaseException | None = None) -> None:
     """Tell admins outbound email is failing, at most once an hour. Never raises.
 
-    The body names the kind of email, never a recipient.
+    The body names the kind of email, never a recipient. Pass the exception when there is one: a
+    per-recipient refusal (`email_service.is_recipient_refusal`) is not a portal fault and raises nothing.
     """
     global _last_email_failure_alert
     try:
+        if exc is not None and email_service.is_recipient_refusal(exc):
+            logger.warning("email refused for one recipient", context=context, error_type=type(exc).__name__)
+            return
         now = time.monotonic()
         last = _last_email_failure_alert
         if last is not None and now - last < _EMAIL_FAILURE_ALERT_INTERVAL:
@@ -218,16 +246,118 @@ async def report_email_failure(context: str) -> None:
         logger.exception("email failure alert failed")
 
 
+async def insert_broadcast_rows(
+    event_key: str,
+    user_ids: list[str],
+    title: str,
+    body: str = "",
+    link: str | None = None,
+    severity: NotificationSeverity = "info",
+) -> int:
+    """Insert one in-app row per user, in chunks of 500. The ONLY writer of an `audience="all"` event's
+    rows, and called only by `broadcast_service` after an admin approved the recipient counts. No
+    preference filtering here: the caller already resolved who is to receive it. Raises on failure so
+    the broadcast can record it; returns the number of rows written."""
+    if event_key not in BY_KEY:
+        raise ValueError(f"unknown notification event: {event_key}")
+    written = 0
+    for i in range(0, len(user_ids), 500):
+        chunk = user_ids[i : i + 500]
+        await Notification.insert_many(
+            [
+                Notification(user_id=uid, event=event_key, title=title, body=body, severity=severity, link=link)
+                for uid in chunk
+            ]
+        )
+        written += len(chunk)
+    return written
+
+
 # --- read side ---------------------------------------------------------------
 
 
-async def list_for_user(user_id: str, *, limit: int = 50) -> list[Notification]:
-    return (
-        await Notification.find(Notification.user_id == user_id)
-        .sort("-created_at")
-        .limit(limit)
-        .to_list()
+def _scope(user_id: str, category: str | None = None, *, unread_only: bool = False) -> dict:
+    """Mongo filter for one user's rows, optionally narrowed to a category tab.
+
+    Category is derived from the event key, never stored, so legacy rows classify correctly.
+    "portal" also takes any key that has left the catalog.
+    """
+    q: dict = {"user_id": user_id}
+    if category == "portal":
+        q["$or"] = [
+            {"event": {"$in": keys_in_category("portal")}},
+            {"event": {"$nin": [k for c in CATEGORIES for k in keys_in_category(c)]}},
+        ]
+    elif category is not None:
+        q["event"] = {"$in": keys_in_category(category)}  # type: ignore[arg-type]
+    if unread_only:
+        q["read_at"] = None
+    return q
+
+
+def encode_cursor(row: Notification) -> str:
+    return f"{row.created_at.isoformat()}|{row.id}"
+
+
+def decode_cursor(cursor: str) -> tuple[datetime, PydanticObjectId]:
+    """Raises ValueError on anything malformed (the router turns that into a 422)."""
+    stamp, sep, oid = cursor.partition("|")
+    if not sep:
+        raise ValueError("bad cursor")
+    try:
+        when = datetime.fromisoformat(stamp)
+        if when.tzinfo is not None:
+            when = when.astimezone(timezone.utc).replace(tzinfo=None)  # Mongo returns naive UTC
+        return when, PydanticObjectId(oid)
+    except Exception as exc:  # bson's InvalidId is not a ValueError
+        raise ValueError("bad cursor") from exc
+
+
+async def list_page(
+    user_id: str,
+    *,
+    category: str | None = None,
+    unread_only: bool = False,
+    cursor: str | None = None,
+    limit: int = 30,
+) -> tuple[list[Notification], str | None]:
+    """One page, newest first, ordered (created_at, _id) so equal timestamps page stably."""
+    q = _scope(user_id, category, unread_only=unread_only)
+    if cursor is not None:
+        when, oid = decode_cursor(cursor)
+        after = {"$or": [{"created_at": {"$lt": when}}, {"created_at": when, "_id": {"$lt": oid}}]}
+        q = {"$and": [q, after]}
+    rows = await Notification.find(q).sort([("created_at", -1), ("_id", -1)]).limit(limit + 1).to_list()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return rows, (encode_cursor(rows[-1]) if more and rows else None)
+
+
+async def project_names(project_ids: set[str]) -> dict[str, str]:
+    """id -> name for projects that still exist; a deleted project is simply absent."""
+    from app.models.project import Project
+
+    oids = []
+    for pid in project_ids:
+        try:
+            oids.append(PydanticObjectId(pid))
+        except Exception:
+            continue
+    if not oids:
+        return {}
+    projects = await Project.find(In(Project.id, oids)).to_list()
+    return {str(p.id): p.name for p in projects}
+
+
+async def unread_by_category(user_id: str) -> dict[str, int]:
+    cursor = Notification.get_pymongo_collection().aggregate(
+        [{"$match": _scope(user_id, unread_only=True)}, {"$group": {"_id": "$event", "n": {"$sum": 1}}}]
     )
+    groups = await cursor.to_list(length=None)
+    out = {c: 0 for c in CATEGORIES}
+    for g in groups:
+        out[category_of(g["_id"])] += g["n"]
+    return out
 
 
 async def unread_count(user_id: str) -> int:
@@ -236,25 +366,28 @@ async def unread_count(user_id: str) -> int:
     ).count()
 
 
-async def mark_read(user_id: str, notification_id: str | None) -> int:
-    """Mark one notification read, or every unread one when `notification_id` is None.
+async def mark_read(
+    user_id: str, notification_id: str | None, category: str | None = None
+) -> int:
+    """Mark one notification read, or every unread one (optionally one category tab's).
 
     The single-id path re-checks user_id rather than trusting the id, so a guessed or
     leaked id cannot mark someone else's notification read.
     """
     now = datetime.now(timezone.utc)
     if notification_id is not None:
-        row = await Notification.get(notification_id)
+        try:
+            row = await Notification.get(notification_id)
+        except Exception:
+            return 0
         if row is None or row.user_id != user_id or row.read_at is not None:
             return 0
         row.read_at = now
         await row.save()
         return 1
 
-    rows = await Notification.find(
-        Notification.user_id == user_id, Notification.read_at == None  # noqa: E711
-    ).to_list()
-    for row in rows:
-        row.read_at = now
-        await row.save()
-    return len(rows)
+    query = Notification.find(_scope(user_id, category, unread_only=True))
+    count = await query.count()
+    if count:
+        await query.update({"$set": {"read_at": now}})
+    return count

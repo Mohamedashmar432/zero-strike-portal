@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.deps import get_current_user, require_admin
 from app.models.project import Project
 from app.models.user import User
-from app.models.workspace_settings import WorkspaceSettings
+from app.models.workspace_settings import RiskAcceptanceWindows, WorkspaceSettings
 from app.schemas.common import MessageResponse
 from app.schemas.workspace_settings import (
     EmailTemplateOut,
@@ -42,8 +42,12 @@ def _to_response(ws: WorkspaceSettings, *, is_admin: bool = True) -> WorkspaceSe
     return WorkspaceSettingsResponse(
         default_report_template=ws.default_report_template,
         project_byok_enabled=ws.project_byok_enabled,
-        finding_review_required=ws.finding_review_required,
-        risk_acceptance_review_required=ws.risk_acceptance_review_required,
+        finding_review_required=ws.false_positive_review_mode != "off",
+        risk_acceptance_review_required=ws.risk_acceptance_review_mode != "off",
+        false_positive_review_mode=ws.false_positive_review_mode,
+        risk_acceptance_review_mode=ws.risk_acceptance_review_mode,
+        risk_acceptance_max_days=ws.risk_acceptance_max_days,
+        risk_acceptance_windows=ws.risk_acceptance_windows,
         alert_emails_link_only=ws.alert_emails_link_only,
         mfa_required_for_admins=ws.mfa_required_for_admins,
         user_mcp_enabled=ws.user_mcp_enabled,
@@ -88,15 +92,33 @@ async def update_workspace_settings(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "signup_requires_approval must be true or false"
         )
     for flag in (
-        "finding_review_required",
-        "risk_acceptance_review_required",
+        "false_positive_review_mode",
+        "risk_acceptance_review_mode",
+        "risk_acceptance_max_days",
+        "risk_acceptance_windows",
         "alert_emails_link_only",
         "mfa_required_for_admins",
         "redact_pii_in_stored_snippets",
         "user_mcp_enabled",
     ):
         if flag in changed and changed[flag] is None:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{flag} must be true or false")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{flag} must not be null")
+    if "risk_acceptance_windows" in changed or "risk_acceptance_max_days" in changed:
+        current = await workspace_settings_service.get_workspace_settings()
+        windows = changed.get("risk_acceptance_windows") or current.risk_acceptance_windows.model_dump()
+        max_days = changed.get("risk_acceptance_max_days") or current.risk_acceptance_max_days
+        if max(windows.values()) > max_days:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"A severity window cannot be longer than the maximum ({max_days} days).",
+            )
+        if not (windows["critical"] <= windows["high"] <= windows["medium"] <= windows["low"]):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Critical cannot be longer than High, High than Medium, or Medium than Low.",
+            )
+        if "risk_acceptance_windows" in changed:
+            changed["risk_acceptance_windows"] = RiskAcceptanceWindows(**windows)
     if "signup_allowed_emails" in changed and changed["signup_allowed_emails"] is None:
         changed["signup_allowed_emails"] = []
     if "signup_notify_admin_ids" in changed:

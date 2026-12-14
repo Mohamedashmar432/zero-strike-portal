@@ -66,6 +66,38 @@ describe("ProjectOverviewHub on an empty project", () => {
   });
 });
 
+describe("ProjectOverviewHub for a read-only role", () => {
+  test("offers no Run an audit button to a viewer, and one to a member", async () => {
+    const aiUsage = {
+      enabled: false,
+      active_provider: null,
+      active_model: null,
+      total_requests: 0,
+      total_prompt_tokens: 0,
+      total_completion_tokens: 0,
+      total_cost_usd: 0,
+    };
+    const mount = (my_role: string) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      return render(
+        <QueryClientProvider client={client}>
+          <ProjectOverviewHub
+            project={{ ...PROJECT, my_role } as unknown as Project}
+            onNavigateTab={() => {}}
+            aiUsage={aiUsage}
+          />
+        </QueryClientProvider>
+      );
+    };
+    const viewer = mount("viewer");
+    expect(await screen.findByText("No compliance audit has been run yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Run an audit" })).toBeNull();
+    viewer.unmount();
+    mount("collaborator");
+    expect(await screen.findByRole("button", { name: "Run an audit" })).toBeTruthy();
+  });
+});
+
 describe("ProjectOverviewHub health score", () => {
   const AI = {
     enabled: false,

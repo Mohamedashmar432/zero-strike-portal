@@ -22,10 +22,17 @@ RISK_COMMENT = "The vulnerable code path is not reachable from any of our entry 
 
 
 def _set_review_required(value: bool, risk: bool | None = None):
-    """Both switches follow `value` unless `risk` pins accepted-risk review separately."""
+    """True = admin approves first (`pre_approval`), False = no admin review (`off`). Both kinds follow `value`
+    unless `risk` pins accepted-risk review separately. (The old booleans were replaced by review modes; the
+    auto-approve mode `post_review` has its own tests in test_review_three_stage.py.)"""
+
+    def mode(on: bool) -> str:
+        return "pre_approval" if on else "off"
+
     asyncio.run(
         workspace_settings_service.update_workspace_settings(
-            finding_review_required=value, risk_acceptance_review_required=value if risk is None else risk
+            false_positive_review_mode=mode(value),
+            risk_acceptance_review_mode=mode(value if risk is None else risk),
         )
     )
 
@@ -51,6 +58,8 @@ def _setup(client, tag, required=True):
 
 
 def _request(client, headers, pid, fingerprint, **body):
+    # An accepted risk's due date is set by severity (docs/BROADCAST_RISK_SLA_ADMIN_VISIBILITY_PLAN.md); the client
+    # sends no days.
     url = f"{VULN_URL.format(project_id=pid)}/{_vuln_id(pid, fingerprint)}/status"
     return client.patch(url, json=body, headers=headers)
 
@@ -316,13 +325,21 @@ def test_review_off_exemption_suppresses_the_finding_on_reingest(client):
     assert [i["location"]["file"] for i in r.json()["items"]] == ["src/other.py"]
 
 
-def test_workspace_flag_is_admin_only_and_defaults_off(client):
+def test_review_modes_are_admin_only_and_the_old_booleans_are_derived(client):
+    # Changed with the review-modes plan: the on/off booleans became modes; the response keeps them derived.
     member, admin, _pid = _setup(client, "n", required=False)
-    assert client.get("/api/v1/workspace-settings", headers=member).json()["finding_review_required"] is False
-    assert client.put("/api/v1/workspace-settings", json={"finding_review_required": True}, headers=member).status_code == 403
-    assert client.put("/api/v1/workspace-settings", json={"finding_review_required": None}, headers=admin).status_code == 422
-    r = client.put("/api/v1/workspace-settings", json={"finding_review_required": True}, headers=admin)
-    assert r.status_code == 200 and r.json()["finding_review_required"] is True
+    url = "/api/v1/workspace-settings"
+    body = client.get(url, headers=member).json()
+    assert body["false_positive_review_mode"] == "off" and body["finding_review_required"] is False
+    assert client.put(url, json={"false_positive_review_mode": "pre_approval"}, headers=member).status_code == 403
+    assert client.put(url, json={"false_positive_review_mode": None}, headers=admin).status_code == 422
+    assert client.put(url, json={"false_positive_review_mode": "sometimes"}, headers=admin).status_code == 422
+    r = client.put(url, json={"false_positive_review_mode": "pre_approval"}, headers=admin)
+    assert r.status_code == 200 and r.json()["false_positive_review_mode"] == "pre_approval"
+    assert r.json()["finding_review_required"] is True
+    # The old boolean is no longer accepted: it is ignored, not applied.
+    r = client.put(url, json={"finding_review_required": False}, headers=admin)
+    assert r.json()["false_positive_review_mode"] == "pre_approval"
 
 
 def test_false_positive_status_filter_lists_only_accepted_false_positives(client):
@@ -375,8 +392,17 @@ def test_defaults_v2_migration_flips_both_switches_and_is_idempotent(client):
 
 def test_defaults_v2_migration_respects_an_explicit_off_in_the_audit_log(client):
     _member, admin, _pid = _setup(client, "q")
-    r = client.put("/api/v1/workspace-settings", json={"risk_acceptance_review_required": False}, headers=admin)
-    assert r.status_code == 200
+    # The old switch is no longer settable over the API, so plant the history it left in the audit log.
+    from app.services import audit_service
+
+    asyncio.run(
+        audit_service.record(
+            "Workspace Settings Updated",
+            actor_type="system",
+            target_type="workspace_settings",
+            metadata={"risk_acceptance_review_required": False},
+        )
+    )
     _store_legacy_settings()
     asyncio.run(finding_review_service.migrate_review_defaults_v2())
     doc = _stored_settings()
@@ -418,19 +444,20 @@ def test_accepted_risk_gets_default_expiry_and_admin_can_choose_days(client):
     vid = _vuln_id(pid, "fp-dep")
     assert client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "accept", "expires_in_days": 400},
                        headers=admin).status_code == 422
-    r = client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "accept", "expires_in_days": 30}, headers=admin)
-    assert r.status_code == 200
+    r = client.post(f"{REVIEWS}/{vid}/decide", json={"decision": "accept", "expires_in_days": 20}, headers=admin)
+    assert r.status_code == 200  # an admin can shorten the severity window (high = 30 days), never lengthen it
     exp = _get_vuln(pid, "fp-dep").review.expires_at
     left = exp.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)
-    assert timedelta(days=29) < left <= timedelta(days=30)
+    assert timedelta(days=19) < left <= timedelta(days=20)
 
 
-def test_auto_accepted_risk_defaults_to_ninety_days_and_false_positive_never_expires(client):
+def test_auto_accepted_risk_lasts_the_requested_days_and_false_positive_never_expires(client):
+    # Changed with the severity-window plan: the finding's window (high = 30 days), not a requester's choice.
     member, _admin, pid = _setup(client, "s", required=False)
     _request(client, member, pid, "fp-dep", status="accepted_risk", resolution_comment=RISK_COMMENT)
     _request(client, member, pid, "fp-sqli", status="resolved", resolution_reason="false_positive", resolution_comment="c")
     exp = _get_vuln(pid, "fp-dep").review.expires_at.replace(tzinfo=timezone.utc)
-    assert 89 <= (exp - datetime.now(timezone.utc)).days <= 90
+    assert 29 <= (exp - datetime.now(timezone.utc)).days <= 30
     assert _get_vuln(pid, "fp-sqli").review.expires_at is None
 
 

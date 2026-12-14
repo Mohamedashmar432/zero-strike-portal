@@ -332,7 +332,7 @@ def _vuln(pid, n, *, status="open", reason=None, review=None, first_seen=None):
 def _review(kind, status):
     return FindingReview(
         kind=kind, status=status, file_path="a.py", requested_by_user_id="u1",
-        requested_at=datetime.now(timezone.utc), request_comment="c",
+        requested_at=datetime.now(timezone.utc), request_comment="c", exempt=status == "accepted",
     )
 
 

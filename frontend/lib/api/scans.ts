@@ -44,6 +44,8 @@ export type Scan = {
   started_at: string | null;
   completed_at: string | null;
   error_message: string | null;
+  /** Portal-side failure detail (paths, disk, binary). Present only for a portal admin; null for everyone else. */
+  admin_error_detail?: string | null;
   stage: ScanStage | null;
   stage_started_at: string | null;
   created_at: string;

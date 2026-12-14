@@ -45,6 +45,7 @@ from app.services import (
     vulnerability_query_service as query_svc,
     vulnerability_triage_service,
 )
+from app.services import finding_review_service
 from app.services import project_stats_service as stats_svc
 
 router = APIRouter(tags=["vulnerabilities"])
@@ -63,7 +64,12 @@ async def _email_map(user_ids: set[str]) -> dict[str, str]:
     return {str(u.id): u.email for u in users}
 
 
-def _to_out(v: Vulnerability, emails: dict[str, str]) -> VulnerabilityOut:
+ReviewPeople = tuple[dict[str, str], dict[tuple[str, str], str | None]]
+
+
+def _to_out(
+    v: Vulnerability, emails: dict[str, str], people: ReviewPeople | None = None, max_days: int | None = None
+) -> VulnerabilityOut:
     return VulnerabilityOut(
         id=str(v.id),
         project_id=v.project_id,
@@ -75,7 +81,7 @@ def _to_out(v: Vulnerability, emails: dict[str, str]) -> VulnerabilityOut:
         resolution_comment=v.resolution_comment,
         resolved_by_user_id=v.resolved_by_user_id,
         resolved_by_email=emails.get(v.resolved_by_user_id or ""),
-        review=_review_out(v, emails),
+        review=_review_out(v, emails, people, max_days),
         assignee_user_id=v.assignee_user_id,
         assignee_email=emails.get(v.assignee_user_id or ""),
         current_severity=v.current_severity,
@@ -108,15 +114,33 @@ def _to_out(v: Vulnerability, emails: dict[str, str]) -> VulnerabilityOut:
     )
 
 
-def _review_out(v: Vulnerability, emails: dict[str, str]) -> FindingReviewOut | None:
+def _review_out(
+    v: Vulnerability, emails: dict[str, str], people: ReviewPeople | None = None, max_days: int | None = None
+) -> FindingReviewOut | None:
     r = v.review
     if r is None:
         return None
+    names, roles = people or ({}, {})
+    headroom: tuple[int | None, str | None] = (None, None)
+    if max_days is not None:
+        headroom = finding_review_service.extension_headroom(r, max_days, datetime.now(timezone.utc))
     return FindingReviewOut(
-        **r.model_dump(),
+        **r.model_dump(exclude={"expiry_warnings"}),
+        extension_max_days=headroom[0],
+        extension_unavailable_reason=headroom[1],
         requested_by_email=emails.get(r.requested_by_user_id),
+        requested_by_name=names.get(r.requested_by_user_id),
+        requested_by_project_role=roles.get((v.project_id, r.requested_by_user_id)),
         reviewed_by_email=emails.get(r.reviewed_by_user_id or ""),
+        reviewed_by_name=names.get(r.reviewed_by_user_id or ""),
     )
+
+
+async def _max_days() -> int:
+    """The workspace cap on any single risk grant, for the extension headroom served with each review."""
+    from app.services import workspace_settings_service
+
+    return (await workspace_settings_service.get_workspace_settings()).risk_acceptance_max_days
 
 
 async def _get_vuln_or_404(project_id: str, vulnerability_id: str) -> Vulnerability:
@@ -217,7 +241,9 @@ async def list_vulnerabilities(
         )
 
     emails = await _email_map(_emails_for(rows))
-    return Page(items=[_to_out(v, emails) for v in rows], total=total, page=page, page_size=page_size)
+    people = await finding_review_service.review_people(rows)
+    max_days = await _max_days()
+    return Page(items=[_to_out(v, emails, people, max_days) for v in rows], total=total, page=page, page_size=page_size)
 
 
 @router.get("/projects/{project_id}/vulnerabilities/facets")
@@ -258,7 +284,13 @@ async def bulk_update_vulnerabilities(
                 )
             else:
                 vuln = await vulnerability_triage_service.apply_status_change(
-                    vuln, payload.status, payload.resolution_reason, payload.resolution_comment, user
+                    vuln,
+                    payload.status,
+                    payload.resolution_reason,
+                    payload.resolution_comment,
+                    user,
+                    extension_days=payload.extension_days,
+                    extension_justification=payload.extension_justification,
                 )
         except HTTPException as e:
             results.append(VulnerabilityBulkItemResult(id=vid, ok=False, detail=str(e.detail)))
@@ -396,7 +428,7 @@ async def get_vulnerability(
         for log in logs
     ]
 
-    base = _to_out(vuln, emails)
+    base = _to_out(vuln, emails, await finding_review_service.review_people([vuln]), await _max_days())
     fixed_via_pr = None
     if base.fix_status == "fixed":
         merged = await pr_status_service.merged_pr_for_findings([str(f.id) for f in findings])
@@ -434,10 +466,16 @@ async def update_vulnerability_status(
     # (docs/FINDING_REVIEW.md): false positive on code findings, accepted risk on any finding. The
     # finding keeps its status, and keeps blocking, until the review is accepted.
     vuln = await vulnerability_triage_service.apply_status_change(
-        vuln, payload.status, payload.resolution_reason, payload.resolution_comment, user
+        vuln,
+        payload.status,
+        payload.resolution_reason,
+        payload.resolution_comment,
+        user,
+        extension_days=payload.extension_days,
+        extension_justification=payload.extension_justification,
     )
     emails = await _email_map(_emails_for([vuln]))
-    return _to_out(vuln, emails)
+    return _to_out(vuln, emails, await finding_review_service.review_people([vuln]), await _max_days())
 
 
 @router.patch(
@@ -456,7 +494,7 @@ async def update_vulnerability_assignment(
     vuln = await vulnerability_triage_service.apply_assignment(vuln, payload.assignee_user_id, user, role)
 
     emails = await _email_map(_emails_for([vuln]))
-    return _to_out(vuln, emails)
+    return _to_out(vuln, emails, await finding_review_service.review_people([vuln]), await _max_days())
 
 
 # --- per-scan regression read (advisory state stamped by reconcile_scan) -------------------

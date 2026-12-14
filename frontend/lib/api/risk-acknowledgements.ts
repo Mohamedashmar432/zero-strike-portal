@@ -66,7 +66,13 @@ export type RiskAcceptanceRow = {
   severity: Severity | null;
   kind: string | null;
   file_path: string;
-  review_status: "pending" | "accepted";
+  review_status: "pending" | "provisional" | "in_review" | "accepted";
+  /** Risk accepted until (the remediation due date while pending); null for rows from before end dates existed. */
+  expires_at: string | null;
+  requested_expires_at: string | null;
+  exempt: boolean;
+  awaiting: "requester" | "admin" | null;
+  requested_by_name: string | null;
   comment: string;
   requested_by_email: string | null;
   requested_at: string;
@@ -86,11 +92,13 @@ export type RiskAcceptanceList = {
   page_size: number;
   accepted_count: number;
   pending_count: number;
+  provisional_count: number;
+  in_review_count: number;
   unacknowledged_count: number;
   latest_batch: AckBatch | null;
 };
 
-export type RiskAcceptanceStatusFilter = "all" | "accepted" | "pending";
+export type RiskAcceptanceStatusFilter = "all" | "accepted" | "provisional" | "in_review" | "pending";
 
 export type PublicAckLookup = {
   project_name: string;
@@ -202,9 +210,14 @@ export function listRiskAcceptances(
   return apiFetch<RiskAcceptanceList>(`/projects/${projectId}/risk-acceptances?${p.toString()}`);
 }
 
-/** Admin-only previews of the live accepted risks. */
-export function downloadRiskAcceptances(projectId: string, format: "pdf" | "csv") {
-  return apiFetchBlob(`/projects/${projectId}/risk-acceptances/report.${format}`);
+/** Any project member (viewers and auditors included): the live risk acceptances, filtered like the list. */
+export function downloadRiskAcceptances(
+  projectId: string,
+  format: "pdf" | "csv",
+  reviewStatus: RiskAcceptanceStatusFilter = "all"
+) {
+  const p = new URLSearchParams({ review_status: reviewStatus });
+  return apiFetchBlob(`/projects/${projectId}/risk-acceptances/report.${format}?${p.toString()}`);
 }
 
 export function listAckBatches(projectId: string) {

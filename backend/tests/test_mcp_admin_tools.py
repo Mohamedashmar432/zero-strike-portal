@@ -138,13 +138,15 @@ def _all_calls(pid, sid, member_id):
         "get_ai_usage": {}, "get_ai_budgets": {}, "list_users": {}, "list_webhook_channels": {},
         "get_digest_status": {}, "get_live_alert_status": {}, "get_project": {"id": pid},
         "list_api_keys": {"project_id": pid},
+        "list_project_reviews": {"project_id": pid}, "get_project_audit_trail": {"project_id": pid},
+        "list_project_members": {"project_id": pid}, "get_project_progress": {},
     }
 
 
 def test_new_tools_are_registered_and_read_only(seeded):
     client, token, *_ = seeded
     tools = {t["name"]: t for t in _rpc(client, token, "tools/list").json()["result"]["tools"]}
-    assert NEW_TOOLS <= tools.keys() and len(NEW_TOOLS) == 23
+    assert NEW_TOOLS <= tools.keys() and len(NEW_TOOLS) == 28
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
 
 
@@ -157,6 +159,7 @@ def test_every_new_tool_returns_data_and_no_secrets(seeded):
     audit = _run(ComplianceAudit.find_all().to_list())[0]
     calls["get_finding"] = {"id": str(code.id)}
     calls["get_compliance_audit"] = {"id": str(audit.id)}
+    calls["get_finding_review"] = {"vulnerability_id": str(_run(Vulnerability.find_one({"review": {"$ne": None}})).id)}
     outputs = {name: _call(client, token, name, **args) for name, args in calls.items()}
     outputs["get_finding_secret"] = _call(client, token, "get_finding", id=str(sec.id))
     assert set(calls) == NEW_TOOLS

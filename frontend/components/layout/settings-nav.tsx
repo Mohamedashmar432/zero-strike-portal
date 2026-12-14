@@ -3,16 +3,21 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { filterLinks } from "@/lib/auth/access";
+import { useAuth } from "@/providers/auth-provider";
 import { settingsLinks } from "./nav-links";
 
 export function SettingsNav() {
   const pathname = usePathname();
+  const { user } = useAuth();
+  // Admin-only pages are not listed (not tagged) for anyone else.
+  const links = filterLinks(settingsLinks, user);
 
   return (
     // Same rack-row language as the main rail: flush lime marker, mono label,
     // square corners — so settings doesn't feel like a different application.
     <nav className="space-y-0.5">
-      {settingsLinks.map((link) => {
+      {links.map((link) => {
         const isActive = pathname?.startsWith(link.href) ?? false;
         return (
           <Link

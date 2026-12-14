@@ -38,6 +38,17 @@ class AckItem(BaseModel):
     reviewed_at: datetime | None = None
     comment: str
     auto_accepted: bool = False
+    # Export-only columns (docs/BROADCAST_RISK_SLA_ADMIN_VISIBILITY_PLAN.md 5.3), filled by
+    # risk_acknowledgement_service.export_items. Acknowledgement batches predate them and leave them blank.
+    requested_by_name: str | None = None
+    requested_by_role: str | None = None
+    status_label: str | None = None
+    due_date: datetime | None = None
+    accepted_until: datetime | None = None
+    days_remaining: int | None = None
+    extension_label: str | None = None
+    reviewed_by_name: str | None = None
+    first_seen_at: datetime | None = None
 
 
 class AckRecipient(BaseModel):

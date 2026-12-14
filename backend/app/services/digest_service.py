@@ -144,7 +144,7 @@ async def _vulnerability_stats(pids: list[str], start: datetime, end: datetime) 
     false_positive = {
         "$or": [
             {"$eq": ["$resolution_reason", "false_positive"]},
-            {"$and": [{"$eq": ["$review.kind", "false_positive"]}, {"$eq": ["$review.status", "accepted"]}]},
+            {"$and": [{"$eq": ["$review.kind", "false_positive"]}, {"$eq": ["$review.exempt", True]}]},
         ]
     }
     pipeline = [

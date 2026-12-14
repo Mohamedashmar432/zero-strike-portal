@@ -27,12 +27,15 @@ import {
   type AckBatch,
   type RiskAcceptanceStatusFilter,
 } from "@/lib/api/risk-acknowledgements";
+import { daysLeft, daysLeftLabel } from "@/lib/review-labels";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 25;
 const STATUS_TABS: { value: RiskAcceptanceStatusFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "accepted", label: "Accepted" },
+  { value: "provisional", label: "Auto-approved" },
+  { value: "in_review", label: "In review" },
   { value: "pending", label: "Pending review" },
 ];
 
@@ -107,7 +110,7 @@ function BatchStrip({
           {BATCH_STATE_LABELS[batch.state]}
         </span>
         <DeliveryChip recipients={batch.recipients} />
-        <span className="text-xs text-muted-foreground">
+        <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
           Requested <RelativeTime iso={batch.created_at} />
           {batch.created_by_email ? ` by ${batch.created_by_email}` : ""}
         </span>
@@ -160,7 +163,7 @@ function BatchStrip({
         <ul className="mt-2 space-y-1.5">
           {batch.recipients.map((r) => (
             <li key={`${r.email}-${r.is_project_owner}`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-mono">
+              <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
                 {r.email}
                 {r.is_project_owner ? " (owner)" : ""}
               </span>
@@ -201,6 +204,19 @@ export function RiskAcceptedPanel({
   const [status, setStatus] = useState<RiskAcceptanceStatusFilter>("all");
   const [page, setPage] = useState(1);
   const [requestOpen, setRequestOpen] = useState(false);
+  const [exporting, setExporting] = useState<"pdf" | "csv" | null>(null);
+
+  async function exportAs(format: "pdf" | "csv") {
+    setExporting(format);
+    try {
+      await download(
+        () => downloadRiskAcceptances(projectId, format, status),
+        `risk-acceptances-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.${format}`
+      );
+    } finally {
+      setExporting(null);
+    }
+  }
 
   const { data, isLoading, isError } = useQuery({
     queryKey: queryKeys.projects.riskAcceptances(projectId, status, page),
@@ -214,7 +230,7 @@ export function RiskAcceptedPanel({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="Review status" className="flex gap-1">
+        <div role="group" aria-label="Review status" className="flex flex-wrap gap-1">
           {STATUS_TABS.map((t) => (
             <Button
               key={t.value}
@@ -229,7 +245,13 @@ export function RiskAcceptedPanel({
               {t.label}
               {data && t.value !== "all" && (
                 <span className="font-mono text-[11px] text-muted-foreground">
-                  {t.value === "accepted" ? data.accepted_count : data.pending_count}
+                  {t.value === "accepted"
+                    ? data.accepted_count
+                    : t.value === "provisional"
+                      ? data.provisional_count
+                      : t.value === "in_review"
+                        ? data.in_review_count
+                        : data.pending_count}
                 </span>
               )}
             </Button>
@@ -237,32 +259,33 @@ export function RiskAcceptedPanel({
         </div>
         <p role="status" aria-live="polite" className="legend text-muted-foreground">
           {data
-            ? `${data.accepted_count} accepted · ${data.pending_count} pending · ${data.unacknowledged_count} not acknowledged`
+            ? `${data.accepted_count} accepted · ${data.provisional_count} auto-approved · ${data.in_review_count} in review · ${data.pending_count} pending · ${data.unacknowledged_count} not acknowledged`
             : ""}
         </p>
-        {isAdmin && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={accepted === 0}
-              onClick={() => download(() => downloadRiskAcceptances(projectId, "pdf"), "risk-acceptance.pdf")}
-            >
-              <Download /> PDF preview
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={accepted === 0}
-              onClick={() => download(() => downloadRiskAcceptances(projectId, "csv"), "risk-acceptance.csv")}
-            >
-              <Download /> CSV preview
-            </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Every project member (viewers and auditors included) can export; the filter above applies. */}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={exporting !== null}
+            onClick={() => exportAs("csv")}
+          >
+            <Download /> {exporting === "csv" ? "Preparing…" : "Download CSV"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={exporting !== null}
+            onClick={() => exportAs("pdf")}
+          >
+            <Download /> {exporting === "pdf" ? "Preparing…" : "Download PDF"}
+          </Button>
+          {isAdmin && (
             <Button size="sm" disabled={accepted === 0} onClick={() => setRequestOpen(true)}>
               <Mail /> Request acknowledgement
             </Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {data?.latest_batch && (
@@ -289,6 +312,7 @@ export function RiskAcceptedPanel({
               <TableHead>Finding</TableHead>
               <TableHead>Justification</TableHead>
               <TableHead>Requested</TableHead>
+              <TableHead>Risk accepted until</TableHead>
               <TableHead>Approved</TableHead>
               <TableHead>Acknowledgement</TableHead>
             </TableRow>
@@ -297,14 +321,16 @@ export function RiskAcceptedPanel({
             {data?.items.map((r) => (
               <TableRow key={r.vulnerability_id}>
                 <TableCell>{r.severity && <SeverityBadge severity={r.severity} />}</TableCell>
-                <TableCell className="max-w-64">
+                <TableCell className="whitespace-normal">
+                 <div className="w-64 min-w-0">
                   <Link
                     href={`/projects/${projectId}/vulnerabilities/${r.vulnerability_id}`}
+                    title={r.rule_name ?? r.rule_id ?? undefined}
                     className="block truncate text-xs font-semibold underline-offset-4 hover:text-signal hover:underline"
                   >
                     {r.rule_name ?? r.rule_id ?? "Vulnerability"}
                   </Link>
-                  <span className="block truncate font-mono text-[11px] text-muted-foreground" title={r.file_path}>
+                  <span className="line-clamp-2 block font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]" title={r.file_path}>
                     {r.file_path}
                   </span>
                   <span className="mt-1 block">
@@ -313,27 +339,62 @@ export function RiskAcceptedPanel({
                         status: r.review_status === "accepted" ? "accepted_risk" : "open",
                         resolution_reason: null,
                         fix_status: r.review_status === "accepted" ? "dismissed" : "open",
-                        review: { kind: "accepted_risk", status: r.review_status },
+                        review: {
+                          kind: "accepted_risk",
+                          status: r.review_status,
+                          exempt: r.exempt,
+                          requested_by_name: r.requested_by_name,
+                          requested_by_email: r.requested_by_email,
+                          request_comment: r.comment,
+                        },
                       }}
                       ack={r.ack_state}
                     />
                   </span>
+                 </div>
                 </TableCell>
-                <TableCell className="max-w-80 whitespace-normal text-xs leading-relaxed text-muted-foreground">
-                  {r.comment}
+                <TableCell className="whitespace-normal text-xs leading-relaxed text-muted-foreground">
+                  <div className="line-clamp-4 w-80 min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]" title={r.comment ?? undefined}>
+                    {r.comment}
+                  </div>
                 </TableCell>
-                <TableCell className="text-xs">
-                  {r.requested_by_email ?? "Unknown"}
+                <TableCell className="text-xs [overflow-wrap:anywhere]">
+                  {r.requested_by_name ?? r.requested_by_email ?? "Unknown"}
                   <span className="block text-muted-foreground">
                     <RelativeTime iso={r.requested_at} />
                   </span>
                 </TableCell>
                 <TableCell className="text-xs">
-                  {r.review_status === "pending" ? (
-                    <span className="text-muted-foreground">Awaiting admin</span>
+                  {(() => {
+                    // Exempt rows: the date the risk acceptance ends. Not exempt yet: the remediation due date.
+                    const eta = r.exempt ? r.expires_at : (r.requested_expires_at ?? r.expires_at);
+                    if (!eta) return <span className="text-muted-foreground">No end date</span>;
+                    const left = daysLeft(eta);
+                    return (
+                      <>
+                        {new Date(eta).toLocaleDateString()}
+                        <span
+                          className={cn(
+                            "block",
+                            r.exempt && left !== null && left <= 7 ? "text-severity-medium" : "text-muted-foreground"
+                          )}
+                        >
+                          {r.exempt ? daysLeftLabel(eta) : "due date, awaiting approval"}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </TableCell>
+                <TableCell className="text-xs">
+                  {r.review_status !== "accepted" ? (
+                    <span className="text-muted-foreground">
+                      {r.review_status === "in_review" && r.awaiting
+                        ? `Waiting on: ${r.awaiting === "admin" ? "Admin" : "Requester"}`
+                        : "Awaiting admin"}
+                    </span>
                   ) : (
                     <>
-                      {r.auto_accepted ? "Auto-accepted" : (r.reviewed_by_email ?? "Admin")}
+                      <span className="[overflow-wrap:anywhere]">{r.auto_accepted ? "Auto-accepted" : (r.reviewed_by_email ?? "Admin")}</span>
                       {r.reviewed_at && (
                         <span className="block text-muted-foreground">
                           <RelativeTime iso={r.reviewed_at} />
@@ -343,7 +404,7 @@ export function RiskAcceptedPanel({
                   )}
                 </TableCell>
                 <TableCell className="whitespace-normal text-xs">
-                  {r.review_status === "pending" ? (
+                  {r.review_status !== "accepted" ? (
                     <span className="text-muted-foreground">Nothing to acknowledge yet</span>
                   ) : r.ack_state === "acknowledged" ? (
                     <>

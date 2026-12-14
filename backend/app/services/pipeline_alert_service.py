@@ -60,9 +60,15 @@ def failed_facts(scan: Scan, project_name: str | None = None) -> list[tuple[str,
     return facts
 
 
-async def notify_scan_failed(scan: Scan, message: str | None = None) -> None:
+async def notify_scan_failed(
+    scan: Scan, message: str | None = None, *, admin_detail: str | None = None
+) -> None:
     """`scan.failed` with the context a person needs to act without opening the portal. Once per
-    scan (a pipeline may report `failed` more than once). Never raises."""
+    scan (a pipeline may report `failed` more than once). Never raises.
+
+    `admin_detail` marks a portal-side failure: the project's `scan.failed` (and so its webhook and mailboxes)
+    carries only the generic `message`, and the raw detail goes to the admin-only `scan.portal_failure`,
+    deliberately without a project id so a project-scoped webhook channel can never receive it."""
     try:
         if not await dedupe.alerts.afirst(f"scan.failed:{scan.id}", 86400):
             return
@@ -75,6 +81,19 @@ async def notify_scan_failed(scan: Scan, message: str | None = None) -> None:
             severity="error",
             facts=failed_facts(scan, await _project_name(scan.project_id)),
         )
+        if admin_detail:
+            name = await _project_name(scan.project_id)
+            await notification_service.notify(
+                "scan.portal_failure",
+                title=f"Scan failed on the portal side{f': {name}' if name else ''}",
+                body=admin_detail[:500],
+                link=f"/projects/{scan.project_id}/scans/{scan.id}",
+                severity="error",
+                facts=[
+                    *(f for f in failed_facts(scan, name) if f[0] != "Error"),
+                    ("Detail", admin_detail[:500]),
+                ],
+            )
     except Exception:
         logger.warning("scan-failed notification failed", exc_info=True)
 

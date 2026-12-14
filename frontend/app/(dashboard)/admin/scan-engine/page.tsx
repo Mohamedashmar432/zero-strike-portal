@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -61,7 +62,7 @@ function RuleHistoryDialog({ rule, onClose }: { rule: RuleRow | null; onClose: (
   });
   return (
     <Dialog open={!!rule} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{rule?.rule_id} false-positive tags</DialogTitle>
           <DialogDescription>
@@ -133,15 +134,17 @@ function ReasonDialog({
         }
       }}
     >
-      <DialogContent>
+      <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-1.5">
-          <Label htmlFor="reason-text">{fieldLabel}</Label>
-          <Textarea id="reason-text" value={text} onChange={(e) => setText(e.target.value)} />
-        </div>
+        <DialogBody>
+          <div className="space-y-1.5">
+            <Label htmlFor="reason-text">{fieldLabel}</Label>
+            <Textarea id="reason-text" value={text} onChange={(e) => setText(e.target.value)} />
+          </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel

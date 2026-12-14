@@ -329,17 +329,20 @@ def test_risk_acceptances_list_reports_requested_approved_and_acknowledged(clien
 # --- reports -----------------------------------------------------------------------------------------
 
 
-def test_report_previews_are_admin_only_pdf_and_csv(client):
+def test_report_exports_are_open_to_members_pdf_and_csv(client):
+    """Changed by docs/BROADCAST_RISK_SLA_ADMIN_VISIBILITY_PLAN.md: the report previews were admin only; the same
+    routes are now the member-readable export (see tests/test_risk_export.py for masking, caps and roles)."""
     member, admin, pid = _setup(client, "km", required=False)
     _accept_both(client, member, pid)
     pdf = f"{_base(pid)}/risk-acceptances/report.pdf"
     csv_url = f"{_base(pid)}/risk-acceptances/report.csv"
-    assert client.get(pdf, headers=member).status_code == 403 and client.get(csv_url, headers=member).status_code == 403
-    r = client.get(pdf, headers=admin)
-    assert r.status_code == 200 and r.content[:4] == b"%PDF" and "attachment" in r.headers["content-disposition"]
-    r = client.get(csv_url, headers=admin)
-    assert r.status_code == 200 and r.content[:3] == b"\xef\xbb\xbf" and "text/csv" in r.headers["content-type"]
-    assert RISK_COMMENT in r.content.decode("utf-8-sig")
+    for headers in (member, admin):
+        r = client.get(pdf, headers=headers)
+        assert r.status_code == 200 and r.content[:4] == b"%PDF" and "attachment" in r.headers["content-disposition"]
+        r = client.get(csv_url, headers=headers)
+        assert r.status_code == 200 and r.content[:3] == b"\xef\xbb\xbf" and "text/csv" in r.headers["content-type"]
+        assert RISK_COMMENT in r.content.decode("utf-8-sig")
+    assert client.get(csv_url).status_code in (401, 403)
 
 
 def _items(n, comment="x"):

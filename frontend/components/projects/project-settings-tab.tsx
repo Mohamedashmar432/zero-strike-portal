@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -245,7 +246,7 @@ export function ProjectSettingsTab({ projectId }: { projectId: string }) {
       )}
 
       <Dialog open={archiveDialogOpen} onOpenChange={setArchiveDialogOpen}>
-        <DialogContent>
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Archive project</DialogTitle>
             <DialogDescription>
@@ -271,7 +272,7 @@ export function ProjectSettingsTab({ projectId }: { projectId: string }) {
           if (!open) setConfirmText("");
         }}
       >
-        <DialogContent>
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Delete project</DialogTitle>
             <DialogDescription>
@@ -279,20 +280,22 @@ export function ProjectSettingsTab({ projectId }: { projectId: string }) {
               There is no undo. Run the command below to confirm.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-2">
-            <p className="rounded-sm border border-sidebar-border bg-sidebar px-3 py-2 font-mono text-[13px] text-sidebar-foreground">
-              <span className="select-none text-signal">$ </span>
-              {deleteCommand}
-            </p>
-            <Input
-              value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="Type the command to confirm"
-              className="border-sidebar-border bg-sidebar font-mono text-sidebar-foreground placeholder:text-sidebar-foreground/40"
-            />
-          </div>
+          <DialogBody>
+            <div className="space-y-2 py-2">
+              <p className="rounded-sm border border-sidebar-border bg-sidebar px-3 py-2 font-mono text-[13px] text-sidebar-foreground">
+                <span className="select-none text-signal">$ </span>
+                {deleteCommand}
+              </p>
+              <Input
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Type the command to confirm"
+                className="border-sidebar-border bg-sidebar font-mono text-sidebar-foreground placeholder:text-sidebar-foreground/40"
+              />
+            </div>
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
               Cancel

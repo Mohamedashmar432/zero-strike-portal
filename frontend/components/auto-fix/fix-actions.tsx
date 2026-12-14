@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { IconAction } from "@/components/common/row-actions";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -242,7 +243,7 @@ export function CreatePrButton({
         <GitPullRequest /> Create PR
       </Button>
       <Dialog open={confirm} onOpenChange={setConfirm}>
-        <DialogContent>
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>Create pull request?</DialogTitle>
             <DialogDescription>
@@ -254,13 +255,15 @@ export function CreatePrButton({
               yourself after review.
             </DialogDescription>
           </DialogHeader>
-          {lowConfidence && (
-            <p className="rounded-md border border-severity-medium/30 bg-severity-medium/5 px-3 py-2 text-sm">
-              This fix scored {Math.round(proposal.confidence_score)}% confidence, below the {threshold}%
-              auto-approve bar. By creating the PR you&apos;re approving it manually — the diff shown is what
-              will be pushed.
-            </p>
-          )}
+          <DialogBody>
+            {lowConfidence && (
+              <p className="rounded-md border border-severity-medium/30 bg-severity-medium/5 px-3 py-2 text-sm">
+                This fix scored {Math.round(proposal.confidence_score)}% confidence, below the {threshold}%
+                auto-approve bar. By creating the PR you&apos;re approving it manually — the diff shown is what
+                will be pushed.
+              </p>
+            )}
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(false)}>
               Cancel

@@ -319,7 +319,7 @@ def _review_off():
     is accepted at once (the portal default is on)."""
     asyncio.run(
         workspace_settings_service.update_workspace_settings(
-            finding_review_required=False, risk_acceptance_review_required=False
+            false_positive_review_mode="off", risk_acceptance_review_mode="off"
         )
     )
 

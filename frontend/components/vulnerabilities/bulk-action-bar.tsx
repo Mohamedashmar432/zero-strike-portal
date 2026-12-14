@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -27,6 +28,14 @@ import {
   type ResolutionReason,
   type VulnerabilityStatus,
 } from "@/lib/api/vulnerabilities";
+import {
+  EMPTY_EXTENSION,
+  RiskDueDateField,
+  extensionBlockReason,
+  extensionPayload,
+  extensionTouched,
+  useSelectionHeadroom,
+} from "@/components/vulnerabilities/risk-eta-field";
 import { MIN_RISK_COMMENT_CHARS, checkRiskComment } from "@/lib/risk-comment";
 
 const UNASSIGNED = "__unassigned__";
@@ -45,13 +54,14 @@ const REASONS: { value: ResolutionReason; label: string }[] = [
   { value: "not_reproducible", label: "Not reproducible" },
 ];
 
-export type BulkOutcome = { succeeded: string[]; failed: BulkItemResult[]; awaitingReview: number };
+export type BulkOutcome = { succeeded: string[]; failed: BulkItemResult[]; awaitingReview: number; autoApproved: number };
 
 /** Runs a bulk change in API-sized chunks and merges the per-item results. */
 async function runBulk(projectId: string, ids: string[], change: BulkAction): Promise<BulkOutcome> {
   const succeeded: string[] = [];
   const failed: BulkItemResult[] = [];
   let awaitingReview = 0;
+  let autoApproved = 0;
   for (const chunk of chunkIds(ids)) {
     const res = await bulkUpdateVulnerabilities(projectId, chunk, change);
     for (const r of res.results) {
@@ -59,10 +69,11 @@ async function runBulk(projectId: string, ids: string[], change: BulkAction): Pr
       else {
         succeeded.push(r.id);
         if (r.review_status === "pending") awaitingReview += 1;
+        if (r.review_status === "provisional") autoApproved += 1;
       }
     }
   }
-  return { succeeded, failed, awaitingReview };
+  return { succeeded, failed, awaitingReview, autoApproved };
 }
 
 export function BulkActionBar({
@@ -70,6 +81,7 @@ export function BulkActionBar({
   selectedIds,
   members,
   nameOf,
+  severityOf,
   onClear,
   onOutcome,
 }: {
@@ -78,6 +90,8 @@ export function BulkActionBar({
   members: { user_id: string; label: string }[];
   /** Human name for a finding id, for the failure list. */
   nameOf: (id: string) => string;
+  /** Severity of a selected finding, to size the "Request more time" room by the strictest one. */
+  severityOf?: (id: string) => string | null | undefined;
   onClear: () => void;
   /** Called after every attempt so the page can refresh and trim the selection to what failed. */
   onOutcome: (outcome: BulkOutcome) => void;
@@ -87,6 +101,8 @@ export function BulkActionBar({
   const [choice, setChoice] = useState<Choice>("in_progress");
   const [reason, setReason] = useState<ResolutionReason>("duplicate");
   const [comment, setComment] = useState("");
+  const [extension, setExtension] = useState(EMPTY_EXTENSION);
+  const headroom = useSelectionHeadroom(selectedIds.map((id) => severityOf?.(id) ?? null));
   const [failures, setFailures] = useState<BulkItemResult[]>([]);
 
   const mutation = useMutation({
@@ -94,7 +110,9 @@ export function BulkActionBar({
     onSuccess: (outcome) => {
       setFailures(outcome.failed);
       const ok = outcome.succeeded.length;
-      const waiting = outcome.awaitingReview > 0 ? ` ${outcome.awaitingReview} sent to a portal admin for review.` : "";
+      const waiting =
+        (outcome.awaitingReview > 0 ? ` ${outcome.awaitingReview} sent to a portal admin for review.` : "") +
+        (outcome.autoApproved > 0 ? ` ${outcome.autoApproved} auto-approved; a portal admin may follow up.` : "");
       if (outcome.failed.length === 0) toast.success(`${ok} finding${ok === 1 ? "" : "s"} processed.${waiting}`);
       else toast.warning(`${ok} updated, ${outcome.failed.length} refused. See the list below.`);
       setDialogOpen(false);
@@ -108,7 +126,9 @@ export function BulkActionBar({
   const resolution: ResolutionReason | null =
     choice === "false_positive" ? "false_positive" : choice === "resolved" ? reason : null;
   const needsComment = choice === "accepted_risk" || choice === "false_positive";
-  const block = statusChangeBlockReason(status, resolution, comment);
+  const block =
+    statusChangeBlockReason(status, resolution, comment, null) ??
+    (choice === "accepted_risk" ? extensionBlockReason(extension, headroom) : null);
   const risk = checkRiskComment(comment);
 
   if (selectedIds.length === 0 && failures.length === 0) return null;
@@ -182,19 +202,16 @@ export function BulkActionBar({
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent size="lg">
           <DialogHeader>
-            <DialogTitle>Change status of {selectedIds.length} findings</DialogTitle>
-            <DialogDescription>
-              Each finding goes through the same rules as a single change. One the rules refuse is listed with the
-              reason and the rest still apply. False positives and accepted risk follow the workspace review settings.
-            </DialogDescription>
+            <DialogTitle>Change status of {selectedIds.length} finding{selectedIds.length === 1 ? "" : "s"}</DialogTitle>
+            <DialogDescription>Rows the rules refuse are listed; the rest apply.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <DialogBody>
             <div className="space-y-1.5">
               <Label htmlFor="bulk-status">Status</Label>
               <Select value={choice} onValueChange={(v) => v && setChoice(v as Choice)}>
-                <SelectTrigger id="bulk-status">
+                <SelectTrigger id="bulk-status" className="w-full">
                   <SelectValue>{CHOICE_LABELS[choice]}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -225,25 +242,43 @@ export function BulkActionBar({
             )}
             {(needsComment || choice === "resolved") && (
               <div className="space-y-1.5">
-                <Label htmlFor="bulk-comment">Comment{needsComment ? " (required)" : " (optional)"}</Label>
+                <Label htmlFor="bulk-comment">Comment</Label>
                 <Textarea
                   id="bulk-comment"
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
                   placeholder="Applied to every selected finding."
+                  className="min-h-24 w-full"
                 />
+                <p className="text-xs text-muted-foreground">
+                  {choice === "accepted_risk"
+                    ? "At least 40 characters: why it is safe for now and the fix plan."
+                    : needsComment
+                      ? "Required."
+                      : "Optional."}
+                </p>
                 {choice === "accepted_risk" && (
                   <p
                     aria-live="polite"
                     className={`font-mono text-[11px] ${risk.ok ? "text-status-success" : "text-muted-foreground"}`}
                   >
-                    {risk.chars}/{MIN_RISK_COMMENT_CHARS} characters · {risk.words}/6 words
+                    {risk.chars}/{MIN_RISK_COMMENT_CHARS} characters
                   </p>
                 )}
-                {block && comment.trim() !== "" && <p className="text-xs text-muted-foreground">{block}</p>}
               </div>
             )}
-          </div>
+            {choice === "accepted_risk" && (
+              <RiskDueDateField idPrefix="bulk-risk-due" headroom={headroom} draft={extension} onDraft={setExtension} />
+            )}
+            {(choice === "accepted_risk" || choice === "false_positive") && (
+              <p className="text-xs text-muted-foreground">Needs admin review under the workspace setting.</p>
+            )}
+          </DialogBody>
+          {block && (comment.trim() !== "" || extensionTouched(extension)) && (
+            <p aria-live="polite" className="-mt-2 shrink-0 text-xs text-muted-foreground">
+              {block}
+            </p>
+          )}
           <DialogFooter>
             <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
             <Button
@@ -254,10 +289,11 @@ export function BulkActionBar({
                   status,
                   resolution_reason: resolution,
                   resolution_comment: comment.trim() || null,
+                  ...(choice === "accepted_risk" ? extensionPayload(extension, headroom) : {}),
                 })
               }
             >
-              {mutation.isPending ? "Applying…" : "Apply"}
+              {mutation.isPending ? "Applying…" : choice === "accepted_risk" || choice === "false_positive" ? "Submit" : "Save"}
             </Button>
           </DialogFooter>
         </DialogContent>

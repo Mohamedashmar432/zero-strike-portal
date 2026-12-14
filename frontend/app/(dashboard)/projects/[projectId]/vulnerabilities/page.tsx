@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { listMembers } from "@/lib/api/project-members";
 import { listProjectRepos } from "@/lib/api/project-repos";
-import { getProject } from "@/lib/api/projects";
+import { getProject, listProjects } from "@/lib/api/projects";
 import { queryKeys } from "@/lib/api/query-keys";
 import { listRiskAcceptances } from "@/lib/api/risk-acknowledgements";
 import { listScans } from "@/lib/api/scans";
@@ -60,9 +60,11 @@ export default function VulnerabilitiesPage() {
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const isAdmin = useHasRole("admin");
+  // An auditor reads the Risk accepted list only: no project membership, so the other project reads refuse.
+  const isAuditor = useHasRole("auditor");
 
   // Everything the page shows is derived from the URL, so a shared link reproduces the exact view.
-  const view: View = parseView(searchParams);
+  const view: View = isAuditor ? "risk" : parseView(searchParams);
   const filters: FilterState = useMemo(() => parseFilters(searchParams), [searchParams]);
   const sort = parseSort(searchParams);
   const page = parsePage(searchParams);
@@ -96,21 +98,32 @@ export default function VulnerabilitiesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchText]);
 
-  const { data: project } = useQuery({
+  const { data: project, isError: projectFailed } = useQuery({
     queryKey: queryKeys.projects.detail(projectId),
     queryFn: () => getProject(projectId),
+    retry: false,
   });
+  // The project read is member-only; when it is refused (an auditor) the name comes from the projects list.
+  const { data: projectList } = useQuery({
+    queryKey: ["projects", "name-lookup"],
+    queryFn: () => listProjects(),
+    enabled: projectFailed,
+  });
+  const projectName = project?.name ?? projectList?.items.find((p) => p.id === projectId)?.name ?? "Project";
   const { data: scans } = useQuery({
     queryKey: queryKeys.projects.scans(projectId),
     queryFn: () => listScans(projectId),
+    enabled: !isAuditor,
   });
   const { data: repos } = useQuery({
     queryKey: queryKeys.projects.repos(projectId),
     queryFn: () => listProjectRepos(projectId),
+    enabled: !isAuditor,
   });
   const { data: members } = useQuery({
     queryKey: queryKeys.projects.members(projectId),
     queryFn: () => listMembers(projectId),
+    enabled: !isAuditor,
   });
   const assignable = (members ?? [])
     .filter((m) => m.user_id)
@@ -188,7 +201,7 @@ export default function VulnerabilitiesPage() {
       <Breadcrumbs
         items={[
           { label: "Projects", href: "/projects" },
-          { label: project?.name ?? projectId, href: `/projects/${projectId}` },
+          { label: projectName, href: isAuditor ? undefined : `/projects/${projectId}` },
           { label: "Vulnerabilities" },
         ]}
       />
@@ -203,7 +216,7 @@ export default function VulnerabilitiesPage() {
 
       <Tabs value={view} onValueChange={(v) => navigate({ view: v as View })}>
         <TabsList variant="line">
-          <TabsTrigger value="all">All findings</TabsTrigger>
+          {!isAuditor && <TabsTrigger value="all">All findings</TabsTrigger>}
           <TabsTrigger value="risk">Risk accepted{riskCount ? ` (${riskCount.accepted_count})` : ""}</TabsTrigger>
         </TabsList>
       </Tabs>
@@ -351,6 +364,7 @@ export default function VulnerabilitiesPage() {
                 selectedIds={[...selected]}
                 members={assignable}
                 nameOf={nameOf}
+                severityOf={(id) => items.find((x) => x.id === id)?.current_severity}
                 onClear={() => setSelected(new Set())}
                 onOutcome={onOutcome}
               />

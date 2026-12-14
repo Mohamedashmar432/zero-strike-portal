@@ -94,12 +94,7 @@ describe("AiProviderSettingsPage", () => {
     vi.clearAllMocks();
   });
 
-  test("non-admins see the admins-only empty state and no table", () => {
-    mockUseHasRole.mockReturnValue(false);
-    renderWithClient(<AiProviderSettingsPage />);
-    expect(screen.getByText("Admins only")).toBeDefined();
-    expect(screen.queryByRole("table")).toBeNull();
-  });
+  // Non-admins never reach this page: settings/layout.test.tsx covers the 404.
 
   test("admins with zero providers see the empty state and an Add provider CTA", async () => {
     mockUseHasRole.mockReturnValue(true);

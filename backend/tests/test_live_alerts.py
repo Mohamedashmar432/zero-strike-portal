@@ -383,7 +383,7 @@ def test_accepted_exemption_suppresses_the_alert(client, monkeypatch, posts):
             project_id=pid, repo_scope_key="__unlinked__",
             fingerprint=adv.sca_fingerprint("npm", "example-widget", "GHSA-aaaa-bbbb-cccc"),
             first_seen_at=T0, last_seen_at=T0,
-            review=FindingReview(kind="accepted_risk", status="accepted", file_path="package-lock.json",
+            review=FindingReview(kind="accepted_risk", status="accepted", exempt=True, file_path="package-lock.json",
                                  requested_by_user_id="u1", requested_at=T0, request_comment="accepted"),
         ).insert()
 

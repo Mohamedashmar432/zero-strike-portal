@@ -52,6 +52,9 @@ class Scan(Document):
     # Set by retention_service when this scan's raw report and per-scan findings were swept.
     data_swept_at: datetime | None = None
     error_message: str | None = None
+    # The raw text of a portal-side failure (binary path, disk, unexpected exception). `error_message` then
+    # holds a generic line the project may see; this is served to portal admins only (ScanResponse).
+    admin_error_detail: str | None = None
     # Coarse phase within status="running" -- cloud scans only, and advisory ONLY. The queue
     # claims and reaps on `status` (app.core.job_queue), so this must never be branched on; it
     # exists because a scan sitting "running" for 20 minutes previously said nothing about

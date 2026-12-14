@@ -53,10 +53,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -704,7 +706,7 @@ function ReauthDialog({
 
   return (
     <Dialog open={repoId !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent size="md">
         <form onSubmit={handleSubmit((values) => reauth.mutate(values))}>
           <DialogHeader>
             <DialogTitle>Re-authenticate repository</DialogTitle>
@@ -713,11 +715,13 @@ function ReauthDialog({
               replaced — other connected repos are unaffected.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-4">
-            <Label htmlFor="reauth-pat">Personal access token</Label>
-            <Input id="reauth-pat" type="password" {...register("pat")} />
-            {errors.pat && <p className="text-sm text-destructive">{errors.pat.message}</p>}
-          </div>
+          <DialogBody>
+            <div className="space-y-2 py-4">
+              <Label htmlFor="reauth-pat">Personal access token</Label>
+              <Input id="reauth-pat" type="password" {...register("pat")} />
+              {errors.pat && <p className="text-sm text-destructive">{errors.pat.message}</p>}
+            </div>
+          </DialogBody>
           <DialogFooter>
             <Button type="submit" disabled={reauth.isPending}>
               {reauth.isPending ? "Verifying…" : "Re-authenticate"}
@@ -760,7 +764,7 @@ function ChangeBranchDialog({
 
   return (
     <Dialog open={repo !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent size="md">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -774,17 +778,19 @@ function ChangeBranchDialog({
               remembered head is cleared, so the next sync scans the new branch.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-4">
-            <Label htmlFor="change-branch">Branch</Label>
-            <Input
-              id="change-branch"
-              value={branch}
-              onChange={(e) => setBranch(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              className="font-mono"
-            />
-          </div>
+          <DialogBody>
+            <div className="space-y-2 py-4">
+              <Label htmlFor="change-branch">Branch</Label>
+              <Input
+                id="change-branch"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                className="font-mono"
+              />
+            </div>
+          </DialogBody>
           <DialogFooter>
             <Button
               type="submit"
@@ -1111,9 +1117,11 @@ function ApiKeysTab({ projectId }: { projectId: string }) {
     onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to create project token"),
   });
 
+  const [revokeTarget, setRevokeTarget] = useState<{ id: string; label: string } | null>(null);
   const revoke = useMutation({
     mutationFn: (id: string) => revokeApiKey(id),
     onSuccess: () => {
+      setRevokeTarget(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.projects.apiKeys(projectId) });
       toast.success("Project token revoked");
     },
@@ -1204,7 +1212,7 @@ function ApiKeysTab({ projectId }: { projectId: string }) {
                     <Button
                       variant="destructive"
                       size="sm"
-                      onClick={() => revoke.mutate(k.id)}
+                      onClick={() => setRevokeTarget({ id: k.id, label: k.label })}
                       disabled={revoke.isPending}
                     >
                       Revoke
@@ -1216,6 +1224,16 @@ function ApiKeysTab({ projectId }: { projectId: string }) {
           </TableBody>
         </Table>
       </DataTableCard>
+      <ConfirmDialog
+        open={revokeTarget !== null}
+        onOpenChange={(o) => !o && setRevokeTarget(null)}
+        title="Revoke token?"
+        description={`Scanners using ${revokeTarget?.label ?? "this token"} stop authenticating at once. This cannot be undone.`}
+        confirmLabel="Revoke"
+        pendingLabel="Revoking…"
+        pending={revoke.isPending}
+        onConfirm={() => revokeTarget && revoke.mutate(revokeTarget.id)}
+      />
     </div>
   );
 }
@@ -1399,7 +1417,10 @@ export default function ProjectDetailPage() {
             {activeTab === "attack-sim" && <ProjectAttackSimTab projectId={projectId} />}
             {activeTab === "audit" && isPortalAdmin && <ProjectAuditTab projectId={projectId} />}
             {activeTab === "history" && <ProjectHistoryTab projectId={projectId} />}
-            {activeTab === "compliance" && <ProjectComplianceTab projectId={projectId} />}
+            {activeTab === "compliance" && <ProjectComplianceTab
+                projectId={projectId}
+                canRun={project.my_role !== "viewer" && project.my_role !== "auditor"}
+              />}
             {activeTab === "compliance-config" && (
               <ProjectComplianceConfigTab projectId={projectId} />
             )}

@@ -57,7 +57,7 @@ class ChannelEvent(BaseModel):
     key: str
     label: str
     description: str
-    audience: Literal["project", "admin"]
+    audience: Literal["project", "admin", "all"]
     group: str
 
 

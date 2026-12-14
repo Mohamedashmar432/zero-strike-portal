@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -139,7 +140,7 @@ function RescanDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Re-scan repository</DialogTitle>
           <DialogDescription>
@@ -148,16 +149,18 @@ function RescanDialog({
             private repo — the original token wasn&apos;t saved.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-2 py-2">
-          <Label htmlFor="rescan-token">Access token (private repos only)</Label>
-          <Input
-            id="rescan-token"
-            type="password"
-            autoComplete="off"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-          />
-        </div>
+        <DialogBody>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="rescan-token">Access token (private repos only)</Label>
+            <Input
+              id="rescan-token"
+              type="password"
+              autoComplete="off"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+            />
+          </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
@@ -821,6 +824,15 @@ export default function ScanDetailPage() {
             Scan failed{scan.stage ? ` while ${SCAN_STAGE_LABELS[scan.stage].toLowerCase()}` : ""}
           </AlertTitle>
           <AlertDescription>{scan.error_message || "Scan failed."}</AlertDescription>
+          {/* Only a portal admin is sent this; a member's response carries null, so nothing renders. */}
+          {scan.admin_error_detail && (
+            <AlertDescription className="mt-2 border-t border-border/50 pt-2">
+              <span className="font-mono text-[11px] uppercase tracking-widest">Portal detail</span>
+              <span className="mt-1 block whitespace-pre-wrap break-words font-mono text-xs">
+                {scan.admin_error_detail}
+              </span>
+            </AlertDescription>
+          )}
         </Alert>
       )}
 

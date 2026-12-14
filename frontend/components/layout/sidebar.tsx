@@ -13,13 +13,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { RequireRole } from "@/components/auth/require-role";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { ThinkShieldLogoIcon, ThinkShieldWordmark } from "@/components/brand/logo";
+import { useUnreadCounts } from "@/lib/notifications/use-unread";
 import { cn, getInitials } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
-import { adminLinks, auditorLinks, mainLinks } from "./nav-links";
+import { filterLinks } from "@/lib/auth/access";
+import { adminLinks, mainLinks } from "./nav-links";
 
 /**
  * Nav item. Active state is a square-cut lime marker flush against the rail's
@@ -33,7 +34,9 @@ function NavItem({
   icon: Icon,
   isActive,
   labelClass,
+  badge,
 }: {
+  badge?: number;
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -64,6 +67,11 @@ function NavItem({
         />
       </span>
       <span className={labelClass}>{label}</span>
+      {!!badge && badge > 0 && (
+        <span className={cn("ml-auto font-mono text-[10px] text-signal", labelClass)}>
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
     </Link>
   );
 }
@@ -72,7 +80,9 @@ export function Sidebar({ pinned, onTogglePin }: { pinned: boolean; onTogglePin:
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout } = useAuth();
+  const visibleAdminLinks = filterLinks(adminLinks, user);
   const [search, setSearch] = useState("");
+  const unreadTotal = useUnreadCounts().data?.unread_count ?? 0;
 
   const labelClass = cn(
     "truncate whitespace-nowrap transition-opacity duration-150",
@@ -180,6 +190,7 @@ export function Sidebar({ pinned, onTogglePin }: { pinned: boolean; onTogglePin:
             key={link.href}
             {...link}
             labelClass={labelClass}
+            badge={link.href === "/notifications" ? unreadTotal : undefined}
             isActive={
               pathname === link.href ||
               (link.href !== "/dashboard" && (pathname?.startsWith(link.href) ?? false))
@@ -187,33 +198,25 @@ export function Sidebar({ pinned, onTogglePin }: { pinned: boolean; onTogglePin:
           />
         ))}
 
-        <RequireRole role="admin">
-          <div className={groupLabelClass(false)}>
-            Administration
-          </div>
-          {adminLinks.map((link) => (
-            <NavItem
-              key={link.href}
-              {...link}
-              labelClass={labelClass}
-              isActive={pathname?.startsWith(link.href) ?? false}
-            />
-          ))}
-        </RequireRole>
-
-        <RequireRole role="auditor">
-          <div className={groupLabelClass(false)}>
-            Audit
-          </div>
-          {auditorLinks.map((link) => (
-            <NavItem
-              key={link.href}
-              {...link}
-              labelClass={labelClass}
-              isActive={pathname?.startsWith(link.href) ?? false}
-            />
-          ))}
-        </RequireRole>
+        {/* Admins get the whole group; an Auditor only the audit log. Anyone else: nothing, and the
+            role-loading state renders nothing too (filterLinks is empty without a user). */}
+        {visibleAdminLinks.length > 0 && (
+          <>
+            <div className={groupLabelClass(false)}>
+              {user?.role === "admin" ? "Administration" : "Audit"}
+            </div>
+            {visibleAdminLinks.map((link) => (
+              <NavItem
+                key={link.href}
+                href={link.href}
+                label={link.label}
+                icon={link.icon}
+                labelClass={labelClass}
+                isActive={pathname?.startsWith(link.href) ?? false}
+              />
+            ))}
+          </>
+        )}
 
         <div className={groupLabelClass(false)}>
           Workspace

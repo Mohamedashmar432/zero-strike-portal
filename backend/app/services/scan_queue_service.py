@@ -22,7 +22,9 @@ from app.db.mongo import get_database
 from app.models.scan import Scan
 from app.services import (
     audit_service,
+    broadcast_service,
     cloud_scan_service,
+    finding_review_service,
     pipeline_alert_service,
     retention_service,
     workdir_hygiene,
@@ -213,5 +215,7 @@ async def poll_loop() -> None:
             await drain_queue()
             await pipeline_alert_service.tick()
             await retention_service.tick()
+            await finding_review_service.tick()
+            await broadcast_service.tick()
         except Exception:
             logger.exception("scan queue poll tick failed")

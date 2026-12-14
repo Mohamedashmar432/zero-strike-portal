@@ -72,6 +72,8 @@ class ScanResponse(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     error_message: str | None
+    # Raw detail of a portal-side failure. Populated ONLY for portal admins; None for everyone else.
+    admin_error_detail: str | None = None
     # Which phase of the cloud-scan pipeline this is in (running) or stopped in (failed).
     # Diagnostics only -- see Scan.stage; the UI must key behaviour off `status`, never this.
     stage: ScanStage | None = None

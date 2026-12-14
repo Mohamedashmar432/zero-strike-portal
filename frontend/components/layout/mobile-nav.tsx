@@ -14,11 +14,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { RequireRole } from "@/components/auth/require-role";
 import { ThinkShieldLogo } from "@/components/brand/logo";
 import { cn, getInitials } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
-import { adminLinks, auditorLinks, mainLinks } from "./nav-links";
+import { filterLinks } from "@/lib/auth/access";
+import { adminLinks, mainLinks } from "./nav-links";
 
 // Same rack-row language as the desktop rail: flush lime marker, mono label,
 // square corners. Three near-identical link blocks previously repeated this.
@@ -53,6 +53,7 @@ export function MobileNav() {
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout } = useAuth();
+  const visibleAdminLinks = filterLinks(adminLinks, user);
   const [open, setOpen] = useState(false);
 
   // Close the drawer once navigation actually completes (pathname changes), rather than
@@ -99,26 +100,22 @@ export function MobileNav() {
               isActive={pathname?.startsWith(link.href) ?? false}
             />
           ))}
-          <RequireRole role="admin">
-            <div className="legend px-3 pb-1.5 pt-4 text-muted-foreground">Administration</div>
-            {adminLinks.map((link) => (
-              <MobileNavItem
-                key={link.href}
-                {...link}
-                isActive={pathname?.startsWith(link.href) ?? false}
-              />
-            ))}
-          </RequireRole>
-          <RequireRole role="auditor">
-            <div className="legend px-3 pb-1.5 pt-4 text-muted-foreground">Audit</div>
-            {auditorLinks.map((link) => (
-              <MobileNavItem
-                key={link.href}
-                {...link}
-                isActive={pathname?.startsWith(link.href) ?? false}
-              />
-            ))}
-          </RequireRole>
+          {visibleAdminLinks.length > 0 && (
+            <>
+              <div className="legend px-3 pb-1.5 pt-4 text-muted-foreground">
+                {user?.role === "admin" ? "Administration" : "Audit"}
+              </div>
+              {visibleAdminLinks.map((link) => (
+                <MobileNavItem
+                  key={link.href}
+                  href={link.href}
+                  label={link.label}
+                  icon={link.icon}
+                  isActive={pathname?.startsWith(link.href) ?? false}
+                />
+              ))}
+            </>
+          )}
           <div className="legend px-3 pb-1.5 pt-4 text-muted-foreground">Workspace</div>
           <MobileNavItem
             href="/guide"

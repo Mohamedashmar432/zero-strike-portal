@@ -78,8 +78,8 @@ def test_the_two_review_switches_are_independent(client):
 
     _set_review_required(False, risk=True)  # and the other way round
     r = _request(client, member, pid, "fp-sqli", status="accepted_risk", resolution_comment=RISK_COMMENT)
-    assert r.status_code == 409  # the pending false positive is a different kind of review
-    assert "different kind" in r.json()["detail"]
+    assert r.status_code == 409  # any open review blocks a new request (changed: it used to name the kind)
+    assert "already open" in r.json()["detail"]
 
 
 def test_a_pending_review_of_the_other_kind_is_refused_both_ways(client):
@@ -100,13 +100,14 @@ def test_status_cannot_be_reopened_while_an_exemption_is_accepted(client):
     assert _vuln(pid, "fp-sqli").status == "resolved"
 
 
-def test_risk_switch_is_admin_only_and_defaults_off(client):
+def test_risk_mode_is_admin_only(client):
+    # Changed with the review-modes plan: the boolean switch became `risk_acceptance_review_mode`.
     member, admin, _pid = _setup(client, "rf", required=False)
     url = "/api/v1/workspace-settings"
-    assert client.get(url, headers=member).json()["risk_acceptance_review_required"] is False
-    assert client.put(url, json={"risk_acceptance_review_required": True}, headers=member).status_code == 403
-    assert client.put(url, json={"risk_acceptance_review_required": None}, headers=admin).status_code == 422
-    r = client.put(url, json={"risk_acceptance_review_required": True}, headers=admin)
+    assert client.get(url, headers=member).json()["risk_acceptance_review_mode"] == "off"
+    assert client.put(url, json={"risk_acceptance_review_mode": "pre_approval"}, headers=member).status_code == 403
+    assert client.put(url, json={"risk_acceptance_review_mode": None}, headers=admin).status_code == 422
+    r = client.put(url, json={"risk_acceptance_review_mode": "pre_approval"}, headers=admin)
     assert r.status_code == 200
     assert r.json()["risk_acceptance_review_required"] is True and r.json()["finding_review_required"] is False
 

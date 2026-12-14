@@ -7,6 +7,7 @@ import { DeliveryChip } from "@/components/vulnerabilities/delivery-chip";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -112,25 +113,24 @@ export function RequestAckDialog({
         if (!o) reset();
       }}
     >
-      <DialogContent>
+      <DialogContent size="lg">
         {step === "compose" && (
           <>
             <DialogHeader>
               <DialogTitle>Request acknowledgement</DialogTitle>
               <DialogDescription>
-                Emails the project owner a PDF and CSV of the {acceptedCount} accepted risk
-                {acceptedCount === 1 ? "" : "s"} with a link to acknowledge them. Nothing is sent until you confirm on
-                the next step.
+                Emails the project owner the {acceptedCount} accepted risk{acceptedCount === 1 ? "" : "s"} as PDF and
+                CSV.
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-4">
+            <DialogBody>
               {error && (
                 <p role="alert" className="rounded-sm border-l-2 border-severity-high bg-severity-high-tint px-3 py-2 text-xs">
                   {error}
                 </p>
               )}
               <div className="space-y-1.5">
-                <Label htmlFor="ack-extra">Extra recipients (optional, up to {MAX_EXTRA_RECIPIENTS})</Label>
+                <Label htmlFor="ack-extra">Extra recipients</Label>
                 <div className="flex flex-wrap gap-1.5">
                   {extra.map((addr) => (
                     <span
@@ -171,23 +171,21 @@ export function RequestAckDialog({
                   aria-describedby="ack-extra-help"
                 />
                 <p id="ack-extra-help" aria-live="polite" className="text-xs text-muted-foreground">
-                  {notice ?? "Anyone you add receives the finding details and the justifications."}
+                  {notice ?? `Optional, up to ${MAX_EXTRA_RECIPIENTS}.`}
                 </p>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="ack-message">Message (optional)</Label>
+                <Label htmlFor="ack-message">Message</Label>
                 <Textarea
                   id="ack-message"
                   value={message}
                   maxLength={MAX_ACK_MESSAGE_CHARS}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Shown in the email and on the acknowledgement page."
+                  className="min-h-24 w-full"
                 />
-                <p className="text-right font-mono text-[11px] text-muted-foreground">
-                  {message.length}/{MAX_ACK_MESSAGE_CHARS}
-                </p>
+                <p className="text-xs text-muted-foreground">Optional.</p>
               </div>
-            </div>
+            </DialogBody>
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
@@ -199,7 +197,7 @@ export function RequestAckDialog({
                   setStep("confirm");
                 }}
               >
-                Review and send
+                Continue
               </Button>
             </DialogFooter>
           </>
@@ -210,24 +208,23 @@ export function RequestAckDialog({
             <DialogHeader>
               <DialogTitle>Send to {total} {total === 1 ? "person" : "people"}?</DialogTitle>
               <DialogDescription>
-                {acceptedCount} accepted risk{acceptedCount === 1 ? "" : "s"} (rule, file, severity and the written
-                justification) will be emailed outside the portal to the project owner
-                {extra.length > 0 ? ` and ${extra.length} other ${extra.length === 1 ? "address" : "addresses"}` : ""}.
-                Check that each recipient may see this project&apos;s findings.
+                {acceptedCount} accepted risk{acceptedCount === 1 ? "" : "s"} will be emailed outside the portal.
               </DialogDescription>
             </DialogHeader>
-            <ul className="space-y-0.5 font-mono text-xs">
-              <li>{ownerEmail ? `${ownerEmail} (owner)` : "Project owner"}</li>
-              {extra.map((a) => (
-                <li key={a}>{a}</li>
-              ))}
-            </ul>
+            <DialogBody>
+              <ul className="space-y-0.5 font-mono text-xs [overflow-wrap:anywhere]">
+                <li>{ownerEmail ? `${ownerEmail} (owner)` : "Project owner"}</li>
+                {extra.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            </DialogBody>
             <DialogFooter>
               <Button variant="outline" disabled={send.isPending} onClick={() => setStep("compose")}>
                 Back
               </Button>
               <Button disabled={send.isPending} onClick={() => send.mutate()}>
-                {send.isPending ? "Sending…" : `Send to ${total}`}
+                {send.isPending ? "Sending…" : "Send"}
               </Button>
             </DialogFooter>
           </>
@@ -247,20 +244,22 @@ export function RequestAckDialog({
                       : "No email went out. The request is recorded; resend it once the problem is fixed."}
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-2">
-              <DeliveryChip recipients={batch.recipients} />
-              <ul className="space-y-1 text-xs">
-                {batch.recipients.map((r) => (
-                  <li key={r.email} className="flex items-center justify-between gap-2 font-mono">
-                    <span className="truncate">
-                      {r.email}
-                      {r.is_project_owner ? " (owner)" : ""}
-                    </span>
-                    <DeliveryChip recipients={[r]} />
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <DialogBody>
+              <div className="space-y-2">
+                <DeliveryChip recipients={batch.recipients} />
+                <ul className="space-y-1 text-xs">
+                  {batch.recipients.map((r) => (
+                    <li key={r.email} className="flex items-center justify-between gap-2 font-mono">
+                      <span className="truncate">
+                        {r.email}
+                        {r.is_project_owner ? " (owner)" : ""}
+                      </span>
+                      <DeliveryChip recipients={[r]} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </DialogBody>
             <DialogFooter>
               <Button onClick={() => onOpenChange(false)}>Done</Button>
             </DialogFooter>

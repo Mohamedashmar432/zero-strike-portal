@@ -21,7 +21,7 @@ from app.core import dedupe
 from app.core.config import settings
 from app.db.mongo import get_database
 from app.models.scanner_binary import ScannerBinary
-from app.services import notification_service
+from app.services import broadcast_service, notification_service
 
 logger = structlog.get_logger(__name__)
 
@@ -206,7 +206,13 @@ async def _prune_old_versions(os_: str, arch: str) -> None:
 
 
 async def publish(
-    *, version: str, os_: str, arch: str, source: SupportsAsyncRead, uploaded_by: str
+    *,
+    version: str,
+    os_: str,
+    arch: str,
+    source: SupportsAsyncRead,
+    uploaded_by: str,
+    announce: str = "auto",
 ) -> ScannerBinary:
     """Stream `source` into GridFS and insert its ScannerBinary metadata (identical re-upload is a no-op; different bytes -> 409).
 
@@ -219,6 +225,7 @@ async def publish(
     size_bytes = 0
     grid_in = _bucket().open_upload_stream(filename)
     stored = False
+    version_known = True
 
     try:
         while chunk := await source.read(_UPLOAD_CHUNK_BYTES):
@@ -232,6 +239,8 @@ async def publish(
         # retry (idempotent success), different bytes is refused so a leaked or compromised
         # admin credential can't silently swap a binary CI runners already trust by version.
         # The hash is only known after streaming, so the new GridFS file is dropped either way.
+        # "Is this version new" is read before the insert: it decides whether CI users are told.
+        version_known = await ScannerBinary.find_one(ScannerBinary.version == version) is not None
         existing = await ScannerBinary.find_one(
             ScannerBinary.version == version, ScannerBinary.os == os_, ScannerBinary.arch == arch
         )
@@ -304,5 +313,10 @@ async def publish(
     except Exception:
         # Best-effort: the upload itself already succeeded, don't fail the request over cleanup.
         logger.warning("scanner_binary_prune_failed", os=os_, arch=arch, exc_info=True)
+
+    if not version_known:
+        # Once per version: a second os/arch build of it, or a retry, reaches here as "known".
+        # This makes an admin DRAFT (per `announce`), never a send: nothing reaches users until approved.
+        await broadcast_service.on_scanner_version(version, announce)
 
     return doc

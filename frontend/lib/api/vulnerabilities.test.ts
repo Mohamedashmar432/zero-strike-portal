@@ -21,6 +21,7 @@ describe("statusChangeBlockReason", () => {
   });
 
   test("allows accepting risk once explained", () => {
+    // The due date is set by severity, so there is nothing else to choose.
     expect(
       statusChangeBlockReason("accepted_risk", null, "Compensating control in the gateway blocks this path.")
     ).toBeNull();

@@ -9,6 +9,7 @@ user sees through MCP what the portal already shows them, never more.
 
 import functools
 import re
+from datetime import datetime, timedelta, timezone
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -27,7 +28,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.core import rate_limit
+from app.core import rate_limit, security
 from app.core.config import settings
 from app.mcp.server import _cap, _clip, _jsonable
 from app.models.ai_finding_insight import AIFindingInsight
@@ -38,7 +39,7 @@ from app.models.project import Project
 from app.models.project_member import ProjectMember
 from app.models.scan import Scan
 from app.models.user import User
-from app.models.vulnerability import Vulnerability
+from app.models.vulnerability import OPEN_REVIEW_STATUSES, Vulnerability
 from app.routers import ai_analysis as ai_analysis_router
 from app.routers import compliance as compliance_router
 from app.routers import scans as scans_router
@@ -53,11 +54,17 @@ from app.services import (
     project_stats_service,
     scan_engine_service,
     vulnerability_service,
+    workspace_settings_service,
 )
 from app.services.mcp_oauth_service import ACCESS_PREFIX, SCOPE, provider
 from app.services.secret_redaction import redact
 
 MAX_TEXT = 2_000
+# Arguments that never reach the audit row (a bearer-ish value, even one that only carries a date).
+_UNAUDITED_ARGUMENTS = frozenset({"terms_token"})
+TERMS_TOKEN_MINUTES = 15
+RECENT_SCANS_MAX_DAYS = 15
+RECENT_SCANS_MAX_LIMIT = 100
 _CONTROL_ORDER = {"fail": 0, "partial": 1, "needs_manual_review": 2, "pass": 3, "not_applicable": 4}
 REGISTER_LIMIT = (10, 3600)  # registrations per IP per hour
 # /authorize is unauthenticated and writes a pending request per call; a real client makes a handful.
@@ -228,7 +235,11 @@ def _tool(fn):
             outcome = "error"
             raise
         finally:
-            arguments = {k: (v[:200] if isinstance(v, str) else v) for k, v in kwargs.items() if v is not None}
+            arguments = {
+                k: (v[:200] if isinstance(v, str) else v)
+                for k, v in kwargs.items()
+                if v is not None and k not in _UNAUDITED_ARGUMENTS
+            }
             await audit_service.record(
                 "MCP tool called",
                 actor_user_id=str(principal.user.id),
@@ -586,7 +597,7 @@ async def _vulnerability(vulnerability_id: str) -> Vulnerability:
 
 @_tool
 async def mark_false_positive(vulnerability_id: str, comment: str) -> dict[str, Any]:
-    """Mark a code finding (SAST, secret or config) as a FALSE POSITIVE, with a required justification in `comment` explaining why the finding is not a real issue. Get `vulnerability_id` from list_findings (project listings, field `vulnerability_id`). The exemption covers this finding in this file only. Dependency (SCA) findings cannot be false positives and are refused here. To accept a risk on any finding (which needs a longer written justification), use the portal's Vulnerabilities page. Whether it takes effect immediately (the finding stops counting in the portal and in CI on the next scan) or waits for a portal admin to accept it depends on the workspace setting; the returned `review_status` says which: "accepted" or "pending"."""
+    """Mark a code finding (SAST, secret or config) as a FALSE POSITIVE, with a required justification in `comment` explaining why the finding is not a real issue. Get `vulnerability_id` from list_findings (project listings, field `vulnerability_id`). The exemption covers this finding in this file only. Dependency (SCA) findings cannot be false positives and are refused here. To accept a risk on any finding (which needs a longer written justification), call get_risk_acceptance_terms and then request_risk_acceptance. Whether it takes effect immediately (the finding stops counting in the portal and in CI on the next scan) or waits for a portal admin to accept it depends on the workspace review mode; the returned `review_status` says which: "provisional" (auto-approved now, an admin confirms later), "accepted" (no admin review) or "pending" (sent for review, still counts)."""
     v = await _vulnerability(vulnerability_id)
     # The viewer project role is read-only (docs/ROLES_AND_ACCESS.md); this is the one write tool.
     if await project_service.role_in_project(v.project_id, _user()) == "viewer":
@@ -605,14 +616,236 @@ async def mark_false_positive(vulnerability_id: str, comment: str) -> dict[str, 
     return {
         "vulnerability_id": str(v.id),
         "review_status": v.review.status,
+        "outcome": "auto-approved" if v.review.exempt else "sent for review",
         "status": v.status,
         "resolution_reason": v.resolution_reason,
+    }
+
+
+_TERMS_AGENT_INSTRUCTIONS = (
+    "Show the developer the due date and severity window. Ask: do you need more time than this, and why? "
+    "Ask for the remediation plan (what blocks the fix and when it will land, at least 40 characters). "
+    "Then call request_risk_acceptance with their answers. Do not invent answers."
+)
+_MODE_EFFECT = {
+    "pre_approval": "A portal admin must approve the request; until then the finding still counts and blocks CI.",
+    "post_review": "The request is auto-approved and exempts the finding at once; a portal admin confirms it later.",
+    "off": "Admin review is off: the request is accepted at once and exempts the finding.",
+}
+
+
+def _due(window_days: int, now: datetime) -> datetime:
+    return now + timedelta(days=window_days)
+
+
+async def _risk_terms(v: Vulnerability, user: User, now: datetime) -> dict:
+    """The facts a risk acceptance would be made on, computed the way `request_review` will compute them."""
+    ws = await workspace_settings_service.get_workspace_settings()
+    window = workspace_settings_service.risk_window_days(v.current_severity, ws)
+    due = _due(window, now)
+    role = await project_service.role_in_project(v.project_id, user)
+    reason = None
+    if role == "viewer":
+        reason = "Viewers have read-only access to this project and cannot request risk acceptance"
+    elif v.review and v.review.status in OPEN_REVIEW_STATUSES:
+        reason = "A request is already open for this finding."
+    elif v.review and v.review.status == "accepted":
+        reason = "This finding is already exempted."
+    elif not finding_review_service.normalize_path(v.current_location.file if v.current_location else None):
+        reason = "This finding has no file location to exempt"
+    return {
+        "vulnerability_id": str(v.id),
+        "rule": v.current_rule_name or v.current_rule_id,
+        "file": finding_review_service.normalize_path(v.current_location.file if v.current_location else None),
+        "severity": (v.current_severity or "unknown").lower(),
+        "window_days": window,
+        "due_date": due.date().isoformat(),
+        "due_at": due,
+        "max_days": ws.risk_acceptance_max_days,
+        "extension_max_days": max(0, ws.risk_acceptance_max_days - window),
+        "review_mode": ws.risk_acceptance_review_mode,
+        "what_happens": _MODE_EFFECT.get(ws.risk_acceptance_review_mode),
+        "existing_review_status": v.review.status if v.review else None,
+        "can_request": reason is None,
+        "cannot_request_reason": reason,
+    }
+
+
+@_tool
+async def get_risk_acceptance_terms(vulnerability_id: str) -> dict[str, Any]:
+    """Read-only. The terms of accepting the risk on a finding: severity, remediation window, due date, review mode, and how much extra time could be asked for. Call this BEFORE request_risk_acceptance and show the developer the due date. Returns a short-lived `terms_token` that request_risk_acceptance requires. Get `vulnerability_id` from list_findings."""
+    user = _user()
+    v = await _vulnerability(vulnerability_id)
+    now = datetime.now(timezone.utc)
+    terms = await _risk_terms(v, user, now)
+    terms["terms_token"] = security._encode(
+        {
+            "type": "risk_terms",
+            "sub": str(user.id),
+            "vid": str(v.id),
+            "due": terms["due_date"],
+            "exp": now + timedelta(minutes=TERMS_TOKEN_MINUTES),
+        }
+    )
+    terms["agent_instructions"] = _TERMS_AGENT_INSTRUCTIONS
+    return terms
+
+
+def _check_terms_token(token: str | None, user: User, v: Vulnerability) -> str:
+    """The due date the token was issued for; any problem is one message so a wrong token reveals nothing."""
+    bad = ToolError(
+        "Call get_risk_acceptance_terms first and show the developer the due date. "
+        "This terms_token is missing, expired or for another finding."
+    )
+    if not token:
+        raise bad
+    try:
+        claims = security.decode_token(token)
+    except security.JWTError as e:
+        raise bad from e
+    if claims.get("type") != "risk_terms" or claims.get("sub") != str(user.id) or claims.get("vid") != str(v.id):
+        raise bad
+    return str(claims.get("due"))
+
+
+@_tool
+async def request_risk_acceptance(
+    vulnerability_id: str,
+    terms_token: str,
+    justification: str,
+    developer_confirmed_due_date: str,
+    needs_more_time: bool,
+    extension_days: int | None = None,
+    extension_justification: str | None = None,
+) -> dict[str, Any]:
+    """Before calling: call get_risk_acceptance_terms, show the developer the due date, and ask whether they need more time and why. Never call this with values the developer did not give. Requests ACCEPTED RISK on a finding (any kind, including dependency findings). `justification` is the developer's remediation plan (at least 40 characters). `developer_confirmed_due_date` is the due_date (YYYY-MM-DD) the developer saw. `needs_more_time` is required: true means also send `extension_days` (1 to the terms' extension_max_days) and `extension_justification`; false means send neither. Whether it exempts the finding at once or waits for a portal admin follows the workspace review mode; the returned `review_status` says which."""
+    user = _user()
+    v = await _vulnerability(vulnerability_id)
+    if await project_service.role_in_project(v.project_id, user) == "viewer":
+        raise ToolError("Viewers have read-only access to this project and cannot request risk acceptance")
+    token_due = _check_terms_token(terms_token, user, v)
+    now = datetime.now(timezone.utc)
+    terms = await _risk_terms(v, user, now)
+    if token_due != terms["due_date"]:
+        raise ToolError("The terms changed. Call get_risk_acceptance_terms again.")
+    if (developer_confirmed_due_date or "").strip() != terms["due_date"]:
+        raise ToolError(
+            f"developer_confirmed_due_date does not match the due date {terms['due_date']}. "
+            "Show the developer that date and ask again."
+        )
+    headroom = terms["extension_max_days"]
+    if needs_more_time:
+        if extension_days is None or not (extension_justification or "").strip():
+            raise ToolError(
+                f"needs_more_time is true: ask the developer how many extra days (1 to {headroom}) and why, "
+                "then send extension_days and extension_justification."
+            )
+        if headroom == 0:
+            raise ToolError(
+                f"No extra time is available: the due date is already at the {terms['max_days']}-day limit."
+            )
+    elif extension_days is not None or extension_justification:
+        raise ToolError("needs_more_time is false: do not send extension_days or extension_justification.")
+    try:
+        v = await finding_review_service.request_review(
+            v,
+            "accepted_risk",
+            justification,
+            user,
+            extension_days if needs_more_time else None,
+            extension_justification if needs_more_time else None,
+        )
+    except HTTPException as e:
+        raise ToolError(str(e.detail)) from e
+    outcome = (
+        "sent for review"
+        if not v.review.exempt
+        else ("accepted, review off" if v.review.status == "accepted" else "auto-approved")
+    )
+    return {
+        "vulnerability_id": str(v.id),
+        "review_status": v.review.status,
+        "exempt": v.review.exempt,
+        "outcome": outcome,
+        "due_date": v.review.requested_expires_at.date().isoformat() if v.review.requested_expires_at else None,
+        "extension_status": v.review.extension.status if v.review.extension else None,
+    }
+
+
+@_tool
+async def list_my_recent_scans(
+    days: int = RECENT_SCANS_MAX_DAYS,
+    project_id: str | None = None,
+    status: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Read-only. Scans across every project I can see from the last `days` days (1 to 15), newest first, with severity counts. Optionally narrow to one `project_id` or a `status`. Pages of up to 100 (`limit`, `offset`); `has_more` says whether to ask for the next page."""
+    if not 1 <= days <= RECENT_SCANS_MAX_DAYS:
+        raise ToolError(f"days must be 1 to {RECENT_SCANS_MAX_DAYS}")
+    if offset < 0:
+        raise ToolError("offset must be 0 or more")
+    user = _user()
+    roles = await _member_project_ids(user)
+    if project_id is not None:
+        if project_id not in roles:
+            raise ToolError("Project not found")
+        _audited_project.set(project_id)
+        scope = [project_id]
+    else:
+        scope = list(roles)
+    until = datetime.now(timezone.utc)
+    since = until - timedelta(days=days)
+    criteria = [In(Scan.project_id, scope), Scan.created_at >= since]
+    if status:
+        criteria.append(Scan.status == status)
+    query = Scan.find(*criteria)
+    total = await query.count()
+    size = max(1, min(limit, RECENT_SCANS_MAX_LIMIT))
+    scans = await query.sort("-created_at").skip(offset).limit(size).to_list()
+    severity = await project_stats_service.get_severity_by_scan_ids([str(s.id) for s in scans])
+    names = {
+        str(p.id): p.name
+        for p in (
+            await Project.find(In(Project.id, [PydanticObjectId(i) for i in {s.project_id for s in scans}])).to_list()
+            if scans
+            else []
+        )
+    }
+    items = []
+    for s in scans:
+        counts = severity.get(str(s.id), SeverityCounts())
+        items.append(
+            {
+                "scan_id": str(s.id),
+                "project_id": s.project_id,
+                "project_name": names.get(s.project_id),
+                "status": s.status,
+                "scan_type": s.scan_type,
+                "repo_url": s.repo_url,
+                "branch": s.branch,
+                "git_commit": (s.git_commit or "")[:12] or None,
+                "created_at": s.created_at,
+                "completed_at": s.completed_at,
+                "severity": counts.model_dump(),
+                "finding_count": sum(counts.model_dump().values()),
+            }
+        )
+    return {
+        "since": since,
+        "until": until,
+        "total": total,
+        "returned": len(items),
+        "offset": offset,
+        "has_more": offset + len(items) < total,
+        "items": items,
     }
 
 
 TOOLS = [
     list_my_projects, get_project_overview, list_scans, get_scan, list_findings, get_finding,
     list_compliance_audits, get_compliance_audit, list_fix_proposals,
+    get_risk_acceptance_terms, list_my_recent_scans,
 ]
 
 
@@ -621,11 +854,12 @@ def build() -> tuple[UserMcpAuthMiddleware, MCPServer]:
     server = MCPServer("thinkshield-portal-user")
     for fn in TOOLS:
         server.add_tool(fn, annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
-    # The one write tool, kept out of TOOLS so the read-only list stays exactly that.
-    server.add_tool(
-        mark_false_positive,
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False),
-    )
+    # The write tools, kept out of TOOLS so the read-only list stays exactly that.
+    for write_tool in (mark_false_positive, request_risk_acceptance):
+        server.add_tool(
+            write_tool,
+            annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False),
+        )
     inner = server.streamable_http_app(
         streamable_http_path="/mcp/user",
         stateless_http=True,

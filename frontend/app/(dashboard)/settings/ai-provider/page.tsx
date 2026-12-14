@@ -6,7 +6,6 @@ import { Loader2, Pencil, PlugZap, PowerOff, Sparkles, Trash2 } from "lucide-rea
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
-import { RequireRole } from "@/components/auth/require-role";
 import { AiModelSelect } from "@/components/common/ai-model-select";
 import { DataTableCard } from "@/components/common/data-table-card";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -19,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -29,7 +29,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useHasRole } from "@/lib/hooks/use-has-role";
 import {
   activateAiProvider,
   createAiProvider,
@@ -211,90 +210,92 @@ function AiProviderDialog({ target, onClose }: { target: DialogTarget | null; on
 
   return (
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
-        <form onSubmit={handleSubmit(onSubmit)}>
+      <DialogContent size="md">
+        <form onSubmit={handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col gap-5">
           <DialogHeader>
             <DialogTitle>{isEdit ? "Edit provider" : "Add provider"}</DialogTitle>
             <DialogDescription>
               {isEdit
-                ? "Update this provider's configuration. Leave the API key blank to keep the one already saved."
-                : "Configure another AI provider for finding analysis. You can add several and switch which one is active."}
+                ? "Leave the API key blank to keep the saved one."
+                : "Add a provider for finding analysis."}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="ai-provider-name">Name</Label>
-              <Input id="ai-provider-name" autoComplete="off" {...register("name")} />
-              {errors.name && <p className="text-sm text-destructive">{errors.name.message}</p>}
+          <DialogBody>
+            <div className="space-y-4 py-4">
+              <div className="space-y-2">
+                <Label htmlFor="ai-provider-name">Name</Label>
+                <Input id="ai-provider-name" autoComplete="off" {...register("name")} />
+                {errors.name && <p className="text-sm text-destructive">{errors.name.message}</p>}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-provider-select">Provider</Label>
+                <Select
+                  value={provider}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    const next = value as AiProvider;
+                    setProvider(next);
+                    setValue("provider", next, { shouldValidate: true });
+                    // Model ids belong to one provider; carrying one across is always wrong.
+                    if (next !== provider) setValue("model_name", "");
+                  }}
+                >
+                  <SelectTrigger id="ai-provider-select" className="w-full">
+                    <SelectValue>{PROVIDER_LABELS[provider]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROVIDERS.filter((p) => VISIBLE_PROVIDERS.includes(p.value) || p.value === provider).map((p) => (
+                      <SelectItem key={p.value} value={p.value}>
+                        {p.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-provider-model">Model name</Label>
+                <AiModelSelect
+                  id="ai-provider-model"
+                  provider={provider}
+                  value={model ?? ""}
+                  onChange={(m) => setValue("model_name", m, { shouldValidate: true })}
+                />
+                {errors.model_name && <p className="text-sm text-destructive">{errors.model_name.message}</p>}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-provider-base-url">
+                  Base URL{SELF_HOSTED_PROVIDERS.includes(provider) ? "" : " (optional)"}
+                </Label>
+                <Input
+                  id="ai-provider-base-url"
+                  placeholder="http://localhost:1234/v1"
+                  autoComplete="off"
+                  {...register("base_url")}
+                />
+                {errors.base_url && <p className="text-sm text-destructive">{errors.base_url.message}</p>}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ai-provider-api-key">API key</Label>
+                <Input
+                  id="ai-provider-api-key"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={
+                    target?.mode === "edit" && target.provider.has_api_key
+                      ? "•••• saved — leave blank to keep"
+                      : undefined
+                  }
+                  {...register("api_key")}
+                />
+                {errors.api_key && <p className="text-sm text-destructive">{errors.api_key.message}</p>}
+                <KeyVaultNote />
+              </div>
+              <PricingOverrideFields idPrefix="ai-provider" input={register("input_cost")} output={register("output_cost")} />
+              {(errors.input_cost || errors.output_cost) && (
+                <p className="text-sm text-destructive">{(errors.input_cost ?? errors.output_cost)?.message}</p>
+              )}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="ai-provider-select">Provider</Label>
-              <Select
-                value={provider}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  const next = value as AiProvider;
-                  setProvider(next);
-                  setValue("provider", next, { shouldValidate: true });
-                  // Model ids belong to one provider; carrying one across is always wrong.
-                  if (next !== provider) setValue("model_name", "");
-                }}
-              >
-                <SelectTrigger id="ai-provider-select" className="w-full">
-                  <SelectValue>{PROVIDER_LABELS[provider]}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {PROVIDERS.filter((p) => VISIBLE_PROVIDERS.includes(p.value) || p.value === provider).map((p) => (
-                    <SelectItem key={p.value} value={p.value}>
-                      {p.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ai-provider-model">Model name</Label>
-              <AiModelSelect
-                id="ai-provider-model"
-                provider={provider}
-                value={model ?? ""}
-                onChange={(m) => setValue("model_name", m, { shouldValidate: true })}
-              />
-              {errors.model_name && <p className="text-sm text-destructive">{errors.model_name.message}</p>}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ai-provider-base-url">
-                Base URL{SELF_HOSTED_PROVIDERS.includes(provider) ? "" : " (optional)"}
-              </Label>
-              <Input
-                id="ai-provider-base-url"
-                placeholder="http://localhost:1234/v1"
-                autoComplete="off"
-                {...register("base_url")}
-              />
-              {errors.base_url && <p className="text-sm text-destructive">{errors.base_url.message}</p>}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ai-provider-api-key">API key</Label>
-              <Input
-                id="ai-provider-api-key"
-                type="password"
-                autoComplete="off"
-                placeholder={
-                  target?.mode === "edit" && target.provider.has_api_key
-                    ? "•••• saved — leave blank to keep"
-                    : undefined
-                }
-                {...register("api_key")}
-              />
-              {errors.api_key && <p className="text-sm text-destructive">{errors.api_key.message}</p>}
-              <KeyVaultNote />
-            </div>
-            <PricingOverrideFields idPrefix="ai-provider" input={register("input_cost")} output={register("output_cost")} />
-            {(errors.input_cost || errors.output_cost) && (
-              <p className="text-sm text-destructive">{(errors.input_cost ?? errors.output_cost)?.message}</p>
-            )}
-          </div>
+          </DialogBody>
           <DialogFooter>
             <Button
               type="button"
@@ -654,7 +655,7 @@ function PricingStatus() {
 }
 
 export default function AiProviderSettingsPage() {
-  const isAdmin = useHasRole("admin");
+  // Admin-only page: settings/layout 404s it for everyone else, so no fallback is rendered here.
   return (
     <div className="space-y-6">
       <div>
@@ -663,20 +664,11 @@ export default function AiProviderSettingsPage() {
           Configure the AI providers used for finding analysis.
         </p>
       </div>
-      <RequireRole role="admin">
-        <div className="space-y-6">
-          <ProjectByokPanel />
-          <AllowedProvidersPanel />
-          <AiProvidersPanel />
-        </div>
-      </RequireRole>
-      {!isAdmin && (
-        <EmptyState
-          icon={Sparkles}
-          title="Admins only"
-          description="Only admins can configure the AI provider."
-        />
-      )}
+      <div className="space-y-6">
+        <ProjectByokPanel />
+        <AllowedProvidersPanel />
+        <AiProvidersPanel />
+      </div>
     </div>
   );
 }

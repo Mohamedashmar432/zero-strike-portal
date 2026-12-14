@@ -39,6 +39,15 @@ export const queryKeys = {
     users: (page?: number) =>
       page === undefined ? (["admin", "users"] as const) : (["admin", "users", page] as const),
     findingReviews: (status: string) => ["admin", "finding-reviews", status] as const,
+    // Broadcast center. `broadcasts` is the prefix to invalidate every list at once.
+    broadcasts: (status?: string) =>
+      status === undefined ? (["admin", "broadcasts"] as const) : (["admin", "broadcasts", "list", status] as const),
+    broadcast: (id: string) => ["admin", "broadcasts", "item", id] as const,
+    broadcastPreview: (id: string) => ["admin", "broadcasts", "preview", id] as const,
+    broadcastDeliveries: (id: string, filters: Record<string, unknown>) =>
+      ["admin", "broadcasts", "deliveries", id, filters] as const,
+    // WP4's key, declared here so the query-keys file has a single owner this round.
+    findingReviewsEnding: (days: number) => ["admin", "finding-reviews", "ending", days] as const,
   },
   dashboard: {
     stats: () => ["dashboard", "stats"] as const,
@@ -69,6 +78,8 @@ export const queryKeys = {
     policy: (projectId: string) => ["projects", projectId, "policy"] as const,
     vulnerabilities: (projectId: string, filters: Record<string, unknown>) =>
       ["projects", projectId, "vulnerabilities", filters] as const,
+    reviewThread: (projectId: string, vulnerabilityId: string) =>
+      ["projects", projectId, "vulnerabilities", vulnerabilityId, "review-thread"] as const,
     vulnerabilitySummary: (projectId: string, repo?: string) =>
       ["projects", projectId, "vulnerabilities", "summary", repo ?? ""] as const,
     vulnerabilityFacets: (projectId: string, filters: string) =>
@@ -164,6 +175,9 @@ export const queryKeys = {
   },
   notifications: {
     list: () => ["notifications"] as const,
+    page: (category: string, unreadOnly: boolean) =>
+      ["notifications", "page", category, unreadOnly] as const,
+    counts: () => ["notifications", "counts"] as const,
     preferences: () => ["notifications", "preferences"] as const,
   },
 };

@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApiError } from "@/lib/api/client";
 import {
+  CATEGORY_LABEL,
+  NOTIFICATION_CATEGORIES,
   getNotificationPreferences,
   updateNotificationPreferences,
   type NotificationPreferences,
@@ -18,7 +20,12 @@ import { GlobalAlertsCard } from "@/components/alerts/alert-cards";
 import { SignupAllowlistCard } from "@/components/settings/signup-allowlist-card";
 import { SignupApprovalCard } from "@/components/settings/signup-approval-card";
 import { queryKeys } from "@/lib/api/query-keys";
+import { parseApiDate } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
+
+function formatHealthTime(iso: string | null): string {
+  return iso ? parseApiDate(iso).toLocaleString() : "never";
+}
 
 export default function NotificationSettingsPage() {
   const queryClient = useQueryClient();
@@ -86,6 +93,14 @@ export default function NotificationSettingsPage() {
         </Alert>
       )}
 
+      {form.email_delivery_configured && form.email_health && (
+        <p className="text-sm text-muted-foreground" data-testid="email-health">
+          SMTP host set. Last successful send {formatHealthTime(form.email_health.last_success_at)}. Last failure{" "}
+          {formatHealthTime(form.email_health.last_failure_at)}
+          {form.email_health.last_failure_type ? ` (${form.email_health.last_failure_type})` : ""}.
+        </p>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
@@ -98,51 +113,66 @@ export default function NotificationSettingsPage() {
               <thead>
                 <tr className="border-b border-border/60 text-left">
                   <th className="py-2 pr-4 font-medium">Event</th>
-                  <th className="w-20 py-2 text-center font-medium">In app</th>
+                  <th className="w-24 py-2 text-center font-medium">In app</th>
                   <th className="w-20 py-2 text-center font-medium">Email</th>
                 </tr>
               </thead>
-              <tbody>
-                {form.events.map((event) => (
-                  <tr key={event.key} className="border-b border-border/30 align-top">
-                    <td className="py-3 pr-4">
-                      <span className="flex items-center gap-2 font-medium">
-                        {event.label}
-                        {event.audience === "admin" && (
-                          <Badge variant="outline" className="font-mono text-[10px]">
-                            Admins
-                          </Badge>
-                        )}
-                      </span>
-                      <span className="block text-xs text-muted-foreground">
-                        {event.description}
-                      </span>
-                    </td>
-                    <td className="py-3 text-center">
-                      <input
-                        type="checkbox"
-                        className="size-4"
-                        aria-label={`${event.label} in app`}
-                        checked={form.in_app.includes(event.key)}
-                        onChange={() => toggle("in_app", event.key)}
-                      />
-                    </td>
-                    <td className="py-3 text-center">
-                      {event.emailable ? (
-                        <input
-                          type="checkbox"
-                          className="size-4"
-                          aria-label={`${event.label} by email`}
-                          checked={form.email.includes(event.key)}
-                          onChange={() => toggle("email", event.key)}
-                        />
-                      ) : (
-                        <span className="text-xs text-muted-foreground">Not emailed</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
+              {NOTIFICATION_CATEGORIES.map((cat) => {
+                const events = form.events.filter((e) => e.category === cat);
+                if (events.length === 0) return null;
+                return (
+                  <tbody key={cat}>
+                    <tr>
+                      <th colSpan={3} className="legend pb-1 pt-5 text-left text-muted-foreground">
+                        {CATEGORY_LABEL[cat]}
+                      </th>
+                    </tr>
+                    {events.map((event) => (
+                      <tr key={event.key} className="border-b border-border/30 align-top">
+                        <td className="py-3 pr-4">
+                          <span className="flex items-center gap-2 font-medium">
+                            {event.label}
+                            {event.audience === "admin" && (
+                              <Badge variant="outline" className="font-mono text-[10px]">
+                                Admins
+                              </Badge>
+                            )}
+                          </span>
+                          <span className="block text-xs text-muted-foreground">
+                            {event.description}
+                          </span>
+                        </td>
+                        <td className="py-3 text-center">
+                          {event.always_in_app ? (
+                            <span className="text-xs text-muted-foreground">Always on</span>
+                          ) : (
+                            <input
+                              type="checkbox"
+                              className="size-4"
+                              aria-label={`${event.label} in app`}
+                              checked={form.in_app.includes(event.key)}
+                              onChange={() => toggle("in_app", event.key)}
+                            />
+                          )}
+                        </td>
+                        <td className="py-3 text-center">
+                          {event.emailable ? (
+                            <input
+                              type="checkbox"
+                              className="size-4"
+                              aria-label={`${event.label} by email`}
+                              checked={form.email.includes(event.key)}
+                              onChange={() => toggle("email", event.key)}
+                            />
+                          ) : (
+                            <span className="text-xs text-muted-foreground">Not emailed</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                );
+              })}
             </table>
           </div>
 

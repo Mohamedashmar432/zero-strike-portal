@@ -25,6 +25,7 @@ from app.routers import (
     access_report,
     alerts,
     admin_ai_analytics,
+    admin_broadcasts,
     admin_data,
     admin_project_data,
     auto_fix_quota,
@@ -57,6 +58,7 @@ from app.routers import (
     remediation_settings,
     repo_credentials,
     report_templates,
+    review_threads,
     risk_acknowledgements,
     scanner_scans,
     scans,
@@ -67,6 +69,7 @@ from app.routers import (
 from app.services import (
     ai_job_queue_service,
     ai_remediation_queue_service,
+    broadcast_service,
     cloud_scan_service,
     digest_service,
     finding_review_service,
@@ -102,10 +105,24 @@ async def lifespan(app: FastAPI):
     await finding_review_service.migrate_risk_review_toggle()
     await finding_review_service.migrate_review_defaults_v2()
     await finding_review_service.migrate_unreviewed_accepted_risks()
+    # Review modes replace the two switches, and every review gets an identity and an `exempt` flag.
+    # Both idempotent (docs/RISK_ETA_REVIEW_THREAD_NOTIFICATIONS_PLAN.md).
+    await finding_review_service.migrate_review_modes_v3()
+    await finding_review_service.migrate_review_fields_v3()
+    # Severity-based remediation windows, and a 14-day end date for every risk acceptance that has none
+    # (docs/BROADCAST_RISK_SLA_ADMIN_VISIBILITY_PLAN.md). Both idempotent; a failure must not stop boot.
+    try:
+        await finding_review_service.migrate_risk_windows_v1()
+        await finding_review_service.migrate_risk_eta_backfill_v1()
+    except Exception:
+        logger.warning("Risk window / end-date backfill migration failed on startup", exc_info=True)
     try:
         await finding_review_service.expire_accepted_risks()
     except Exception:
         logger.warning("Accepted-risk expiry sweep failed on startup", exc_info=True)
+    # A major or minor portal release makes an admin broadcast DRAFT (never a send); first boot only
+    # records the version. Idempotent and never raises (docs/BROADCAST_RISK_SLA_ADMIN_VISIBILITY_PLAN.md).
+    await broadcast_service.check_portal_release()
     # The single workspace alert webhook becomes the "Admin alerts" webhook channel. Idempotent.
     try:
         await webhook_channel_service.migrate_legacy_webhook()
@@ -179,7 +196,7 @@ def create_app() -> FastAPI:
     expose_docs = settings.app_env == "development"
     app = FastAPI(
         title="thinkShield Portal API",
-        version="0.1.0",
+        version=settings.portal_version,
         lifespan=lifespan,
         dependencies=[Depends(bind_request_context)],
         docs_url="/docs" if expose_docs else None,
@@ -223,6 +240,7 @@ def create_app() -> FastAPI:
     app.include_router(downloads.router, prefix="/api/v1")
     app.include_router(downloads.ci_router, prefix="/api/v1")
     app.include_router(admin_downloads.router, prefix="/api/v1")
+    app.include_router(admin_broadcasts.router, prefix="/api/v1")
     app.include_router(admin_mcp_tokens.router, prefix="/api/v1")
     app.include_router(admin_project_insights.router, prefix="/api/v1")
     app.include_router(admin_webhook_channels.router, prefix="/api/v1")
@@ -235,6 +253,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_project_data.router, prefix="/api/v1")
     app.include_router(auto_fix_quota.router, prefix="/api/v1")
     app.include_router(finding_reviews.router, prefix="/api/v1")
+    app.include_router(review_threads.router, prefix="/api/v1")
     app.include_router(risk_acknowledgements.router, prefix="/api/v1")
     app.include_router(risk_acknowledgements.public_router, prefix="/api/v1")
     app.include_router(report_templates.router, prefix="/api/v1")

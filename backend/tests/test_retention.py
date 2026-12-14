@@ -115,7 +115,7 @@ def test_scan_backing_an_accepted_review_is_kept(client):
         plain = await _scan(p, 650)
         await _scan(p, 1)
         review = FindingReview(
-            kind="accepted_risk", status="accepted", file_path="a.py", requested_by_user_id="u",
+            kind="accepted_risk", status="accepted", exempt=True, file_path="a.py", requested_by_user_id="u",
             requested_at=_days(700), request_comment="x" * 40,
         )
         await Vulnerability(

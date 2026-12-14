@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -256,7 +257,7 @@ export default function AutoFixRequestsPage() {
       </div>
 
       <Dialog open={target !== null} onOpenChange={(o) => !o && setTarget(null)}>
-        <DialogContent>
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>Review project request</DialogTitle>
             <DialogDescription>
@@ -270,47 +271,49 @@ export default function AutoFixRequestsPage() {
               allowance.
             </DialogDescription>
           </DialogHeader>
+          <DialogBody>
 
-          {target && (
-            <div className="space-y-4">
-              <div className="rounded-sm border-l-2 border-border bg-muted/40 px-3 py-2">
-                <p className="legend mb-1 text-muted-foreground">Stated purpose</p>
-                <p className="text-[13px] leading-relaxed text-foreground">{target.reason}</p>
+            {target && (
+              <div className="space-y-4">
+                <div className="rounded-sm border-l-2 border-border bg-muted/40 px-3 py-2">
+                  <p className="legend mb-1 text-muted-foreground">Stated purpose</p>
+                  <p className="text-[13px] leading-relaxed text-foreground">{target.reason}</p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="grant" className="legend text-muted-foreground">
+                    Grant amount
+                  </Label>
+                  <Input
+                    id="grant"
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={grant}
+                    onChange={(e) => setGrant(e.target.value)}
+                    aria-invalid={!grantValid}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Defaults to what was asked for. Lower it to grant a partial allowance.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="note" className="legend text-muted-foreground">
+                    Note (optional)
+                  </Label>
+                  <Textarea
+                    id="note"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Visible to the requester alongside your decision."
+                    className="min-h-16"
+                  />
+                </div>
               </div>
+            )}
 
-              <div className="space-y-1.5">
-                <Label htmlFor="grant" className="legend text-muted-foreground">
-                  Grant amount
-                </Label>
-                <Input
-                  id="grant"
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={grant}
-                  onChange={(e) => setGrant(e.target.value)}
-                  aria-invalid={!grantValid}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Defaults to what was asked for. Lower it to grant a partial allowance.
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="note" className="legend text-muted-foreground">
-                  Note (optional)
-                </Label>
-                <Textarea
-                  id="note"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Visible to the requester alongside your decision."
-                  className="min-h-16"
-                />
-              </div>
-            </div>
-          )}
-
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTarget(null)}>
               Cancel

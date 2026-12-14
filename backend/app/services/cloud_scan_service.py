@@ -45,6 +45,19 @@ class ScannerUnavailableError(CloudScanError):
     """The scanner binary is missing: a portal misconfiguration, so the scan is quota-exempt."""
 
 
+class PortalSideError(CloudScanError):
+    """A failure of the portal's own infrastructure (e.g. the clone volume is nearly full), not of the
+    repository: the project sees a generic message and portal admins get the detail."""
+
+
+# What a project member sees for a portal-side failure. The raw text (binary path, disk, traceback summary)
+# goes to Scan.admin_error_detail and the admin-only `scan.portal_failure` event.
+PORTAL_FAILURE_MESSAGE = (
+    "The portal could not run this scan because of a problem on the portal side. "
+    "Portal admins have been alerted. Try again later."
+)
+
+
 class _TransientCloneError(CloudScanError):
     """A git-clone failure that looks like a network blip rather than a real
     auth/URL/branch problem -- worth a couple of quick retries."""
@@ -318,12 +331,13 @@ async def _clone(
     await _do_clone()
 
 
-async def _guard_disk(check, *args) -> None:
-    """Run a workdir_hygiene check off the event loop; its readable refusal becomes the scan's error."""
+async def _guard_disk(check, *args, portal_side: bool = False) -> None:
+    """Run a workdir_hygiene check off the event loop; its readable refusal becomes the scan's error.
+    `portal_side`: the refusal is about the portal's own volume (free space), not the repository."""
     try:
         await asyncio.to_thread(check, *args)
     except workdir_hygiene.WorkdirError as exc:
-        raise CloudScanError(str(exc))
+        raise (PortalSideError if portal_side else CloudScanError)(str(exc))
 
 
 async def _stamp_head_commit(scan: Scan, workdir: str) -> None:
@@ -468,10 +482,12 @@ async def _beating(scan: Scan):
             await task
 
 
-async def _fail(scan: Scan, message: str) -> None:
+async def _fail(scan: Scan, message: str, *, portal_side: bool = False) -> None:
     now = datetime.now(timezone.utc)
     scan.status = "failed"
-    scan.error_message = message
+    # Portal-side: members get the generic line; the raw text is admin-only.
+    scan.error_message = PORTAL_FAILURE_MESSAGE if portal_side else message
+    scan.admin_error_detail = message if portal_side else None
     scan.completed_at = now
     scan.updated_at = now
     # Leave `stage` set: on a terminal failure it is the record of *where* the pipeline stopped,
@@ -482,7 +498,9 @@ async def _fail(scan: Scan, message: str) -> None:
     from app.services import pipeline_alert_service, scan_queue_service
 
     await scan_queue_service.drain_queue()
-    await pipeline_alert_service.notify_scan_failed(scan, message)
+    await pipeline_alert_service.notify_scan_failed(
+        scan, PORTAL_FAILURE_MESSAGE if portal_side else message, admin_detail=message if portal_side else None
+    )
 
 
 async def run_cloud_scan(scan_id: str, repo_token: str | None = None, repo_token_auth_scheme: str = "bearer") -> None:
@@ -503,7 +521,9 @@ async def run_cloud_scan(scan_id: str, repo_token: str | None = None, repo_token
             # Inside "cloning", not "validating": a low-disk refusal is about the clone, and the
             # "Checking the repository URL" stage label would blame the repo the message exonerates.
             await _stage(scan, "cloning")
-            await _guard_disk(workdir_hygiene.preflight_free_disk, root, settings.clone_min_free_mb)
+            await _guard_disk(
+                workdir_hygiene.preflight_free_disk, root, settings.clone_min_free_mb, portal_side=True
+            )
             await _clone(scan.repo_url, scan.branch, workdir, repo_token, repo_token_auth_scheme, pinned_ips)
             await _guard_disk(workdir_hygiene.check_repo_size, workdir, settings.clone_max_repo_mb)
             await _stamp_head_commit(scan, workdir)
@@ -525,6 +545,10 @@ async def run_cloud_scan(scan_id: str, repo_token: str | None = None, repo_token
         )
         if isinstance(e, ScannerUnavailableError):
             scan.quota_exempt = True  # persisted by _fail's save
-        await _fail(scan, message)
+        # Portal-side = the scanner binary, the clone volume or an unexpected (non-CloudScanError) bug.
+        portal_side = isinstance(e, (ScannerUnavailableError, PortalSideError)) or not isinstance(
+            e, CloudScanError
+        )
+        await _fail(scan, message, portal_side=portal_side)
     finally:
         workdir_hygiene.rmtree_logged(workdir)

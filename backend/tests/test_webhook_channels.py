@@ -114,7 +114,7 @@ def test_events_endpoint_lists_the_whole_catalog(client):
         e["key"] for e in events
     }
     assert "digest" not in {e["key"] for e in events}
-    assert all(e["group"] and e["audience"] in ("project", "admin") for e in events)
+    assert all(e["group"] and e["audience"] in ("project", "admin", "all") for e in events)
 
 
 def test_test_endpoint_reports_ok_and_failure_and_records_status(client, posts, monkeypatch):

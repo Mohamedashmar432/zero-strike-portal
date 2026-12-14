@@ -4,7 +4,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError } from "@/lib/api/client";
@@ -60,7 +60,7 @@ function EditCredentialDialog({ credential, onClose }: { credential: RepoCredent
 
   return (
     <Dialog open={credential !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent size="md">
         <form onSubmit={submit} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>Edit {credential ? providerName(credential) : "integration"}</DialogTitle>
@@ -69,20 +69,22 @@ function EditCredentialDialog({ credential, onClose }: { credential: RepoCredent
               To use a different token, choose Reconnect.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor="cred-label">Label</Label>
-            <Input id="cred-label" value={label} maxLength={80} placeholder="e.g. Work account" onChange={(e) => setLabel(e.target.value)} />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cred-org">{isAdo ? "Organization" : "GitHub user or organization"}</Label>
-            <Input id="cred-org" value={organization} onChange={(e) => setOrganization(e.target.value)} />
-          </div>
-          {isAdo && (
+          <DialogBody>
             <div className="space-y-2">
-              <Label htmlFor="cred-project">Default project (optional)</Label>
-              <Input id="cred-project" value={project} placeholder="Chosen per repository when empty" onChange={(e) => setProject(e.target.value)} />
+              <Label htmlFor="cred-label">Label</Label>
+              <Input id="cred-label" value={label} maxLength={80} placeholder="e.g. Work account" onChange={(e) => setLabel(e.target.value)} />
             </div>
-          )}
+            <div className="space-y-2">
+              <Label htmlFor="cred-org">{isAdo ? "Organization" : "GitHub user or organization"}</Label>
+              <Input id="cred-org" value={organization} onChange={(e) => setOrganization(e.target.value)} />
+            </div>
+            {isAdo && (
+              <div className="space-y-2">
+                <Label htmlFor="cred-project">Default project (optional)</Label>
+                <Input id="cred-project" value={project} placeholder="Chosen per repository when empty" onChange={(e) => setProject(e.target.value)} />
+              </div>
+            )}
+          </DialogBody>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
@@ -116,7 +118,7 @@ function ReconnectCredentialDialog({ credential, onClose }: { credential: RepoCr
 
   return (
     <Dialog open={credential !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent size="md">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -132,10 +134,12 @@ function ReconnectCredentialDialog({ credential, onClose }: { credential: RepoCr
               already connected to a project keep using the token they were connected with.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor="cred-pat">Personal Access Token</Label>
-            <Input id="cred-pat" type="password" autoComplete="off" value={pat} onChange={(e) => setPat(e.target.value)} />
-          </div>
+          <DialogBody>
+            <div className="space-y-2">
+              <Label htmlFor="cred-pat">Personal Access Token</Label>
+              <Input id="cred-pat" type="password" autoComplete="off" value={pat} onChange={(e) => setPat(e.target.value)} />
+            </div>
+          </DialogBody>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel

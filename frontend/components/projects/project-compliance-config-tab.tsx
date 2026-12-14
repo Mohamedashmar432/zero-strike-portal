@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { ApiError } from "@/lib/api/client";
 import { listFrameworks } from "@/lib/api/compliance";
 import { queryKeys } from "@/lib/api/query-keys";
+import { useHasRole } from "@/lib/hooks/use-has-role";
 import {
   getProjectPolicy,
   updateProjectPolicy,
@@ -32,6 +33,17 @@ function SourceBadge({ overridden }: { overridden: boolean }) {
     <Badge variant="outline" className="font-mono text-[10px] normal-case">
       {overridden ? "Overridden here" : "Inherited from workspace"}
     </Badge>
+  );
+}
+
+/** Workspace settings are portal-admin only: everyone else reads the name as plain text, never a dead link. */
+function WorkspaceSettingsLink() {
+  const isAdmin = useHasRole("admin");
+  if (!isAdmin) return <span>Settings → General</span>;
+  return (
+    <Link href="/settings/general" className="underline underline-offset-4">
+      Settings → General
+    </Link>
   );
 }
 
@@ -112,9 +124,7 @@ export function ProjectComplianceConfigTab({ projectId }: ProjectComplianceConfi
             Audit</span> assesses, over which evidence, and how deep. Set it once here; the
             Compliance Audits tab then runs it in one click with no questions. Anything not set
             here is inherited from the workspace defaults in{" "}
-            <Link href="/settings/general" className="underline underline-offset-4">
-              Settings → General
-            </Link>
+            <WorkspaceSettingsLink />
             .
           </p>
         </div>
@@ -252,9 +262,7 @@ export function ProjectComplianceConfigTab({ projectId }: ProjectComplianceConfi
                 : "Off. Audits report verdicts and evidence without written narrative."}{" "}
               This one authorises LLM spend, so it is workspace-wide and admin-owned — there is
               deliberately no project override.{" "}
-              <Link href="/settings/general" className="underline underline-offset-4">
-                Settings → General
-              </Link>
+              <WorkspaceSettingsLink />
               .
             </p>
           </div>

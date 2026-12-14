@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -174,19 +175,15 @@ export default function SecurityPage() {
           {!codes && !enabled && enrollment && (
             <div className="space-y-3">
               <p className="text-sm">
-                Add this account to your authenticator app by entering the key below (or open the
-                setup link on a device that has the app), then enter the 6-digit code it shows.
+                Scan the QR code with any authenticator app, then enter the 6-digit code it shows.
               </p>
-              <div className="space-y-1">
-                <Label className="legend text-muted-foreground">Setup key</Label>
-                <p className="break-all rounded-sm border border-hairline p-2 font-mono text-[12px]">
-                  {enrollment.secret}
-                </p>
+              <div className="w-fit rounded-sm bg-white p-3" data-testid="mfa-qr">
+                <QRCodeSVG value={enrollment.otpauth_uri} size={176} level="M" />
               </div>
               <div className="space-y-1">
-                <Label className="legend text-muted-foreground">Setup link</Label>
-                <p className="break-all rounded-sm border border-hairline p-2 font-mono text-[11px] text-muted-foreground">
-                  {enrollment.otpauth_uri}
+                <Label className="legend text-muted-foreground">Or enter this key</Label>
+                <p className="break-all rounded-sm border border-hairline p-2 font-mono text-[12px]">
+                  {enrollment.secret}
                 </p>
               </div>
               <div className="space-y-1.5">

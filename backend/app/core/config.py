@@ -188,6 +188,16 @@ class Settings(BaseSettings):
     # keep their deterministic rationale with no AI prose (never a job failure).
     compliance_ai_max_controls_per_call: int = 25
 
+    # Release signal for the Broadcast center (services/broadcast_service.py). The release pipeline bakes the
+    # git tag into the image (Dockerfile ARG PORTAL_VERSION); a change of major or minor makes an admin DRAFT,
+    # never a send. "0.0.0-dev" (unset) is a version like any other: no draft until it is bumped.
+    portal_version: str = "0.0.0-dev"
+    # Email broadcast worker throughput: deliveries claimed per tick, and the portal-wide cap per minute.
+    broadcast_email_batch_size: int = 20
+    broadcast_email_per_minute: int = 60
+    # Safety: in development only a "test" audience may be approved. Live audiences need this explicit flag.
+    broadcast_allow_live_in_dev: bool = False
+
     # Admin MCP server mounted at /mcp (docs/ADMIN_MCP.md). Kill switch: False leaves /mcp unmounted.
     mcp_enabled: bool = True
 

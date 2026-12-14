@@ -16,21 +16,60 @@ export type FixStatus = "open" | "reopened" | "fixed" | "dismissed";
 // backend FindingReview (docs/FINDING_REVIEW.md): a request for a finding to stop blocking CI,
 // decided by a portal admin. Only an "accepted" review exempts the finding, and only at file_path.
 export type ReviewKind = "false_positive" | "accepted_risk";
-export type ReviewStatus = "pending" | "accepted" | "rejected" | "revoked" | "expired";
+export type ReviewStatus = "pending" | "provisional" | "in_review" | "accepted" | "rejected" | "revoked" | "expired";
+export type ReviewProjectRole = "owner" | "collaborator" | "viewer" | "admin";
+export type ReviewAwaiting = "requester" | "admin";
+export type RiskExtensionStatus = "pending" | "approved" | "rejected" | "lapsed";
+/** backend RiskExtension: a request for more time on an accepted risk. A pending one never moves the end date. */
+export type RiskExtension = {
+  id: string;
+  requested_days: number;
+  justification: string;
+  requested_by_user_id: string;
+  requested_at: string;
+  status: RiskExtensionStatus;
+  granted_days: number | null;
+  decided_by_user_id: string | null;
+  decided_at: string | null;
+  decision_comment: string | null;
+};
 export type FindingReview = {
+  id: string;
   kind: ReviewKind;
   status: ReviewStatus;
+  /** The only exemption signal: true while the finding does not count in CI. */
+  exempt: boolean;
   file_path: string;
   requested_by_user_id: string;
   requested_by_email: string | null;
+  requested_by_name: string | null;
+  /** null = no longer a member of the project. */
+  requested_by_project_role: ReviewProjectRole | null;
   requested_at: string;
   request_comment: string;
+  /** Accepted risk only: the remediation due date (requested_at + the severity window). */
+  requested_expires_at: string | null;
+  provisional_at: string | null;
+  queried_from: "pending" | "provisional" | null;
+  awaiting: ReviewAwaiting | null;
+  message_count: number;
+  last_message_at: string | null;
   reviewed_by_user_id: string | null;
   reviewed_by_email: string | null;
+  reviewed_by_name: string | null;
   reviewed_at: string | null;
   review_comment: string | null;
-  /** Accepted risks only; null = no expiry (false positives, and risks accepted before expiry existed). */
+  /** Risk accepted until, while exempt (risk only); null = no end date (false positives, legacy risks). */
   expires_at: string | null;
+  /** Severity and policy window (days) applied when the risk was requested; never re-derived. */
+  severity_at_request?: string | null;
+  window_days?: number | null;
+  /** The current or last request for more time, and the decided ones (oldest first). */
+  extension?: RiskExtension | null;
+  extension_history?: RiskExtension[];
+  /** Most extra days a request for more time may ask for now; null = none can be made (see the reason). */
+  extension_max_days?: number | null;
+  extension_unavailable_reason?: string | null;
 };
 
 // project_stats_service._UNLINKED -- the sentinel repo_scope_key for scans matching no
@@ -180,6 +219,9 @@ export type BulkAction =
       status: VulnerabilityStatus;
       resolution_reason?: ResolutionReason | null;
       resolution_comment?: string | null;
+      /** Both or neither: extra time asked for together with an accepted-risk request. */
+      extension_days?: number | null;
+      extension_justification?: string | null;
     };
 
 export type BulkItemResult = {
@@ -212,7 +254,10 @@ export function statusChangeBlockReason(
   if (status === "accepted_risk") {
     // Accepting risk has no scanner evidence behind it at all, so it needs a real justification
     // (backend validate_risk_comment: 40 chars, six words, not a placeholder).
-    return checkRiskComment(comment).message;
+    const commentProblem = checkRiskComment(comment).message;
+    if (commentProblem) return commentProblem;
+    // The remediation due date is set by the finding's severity, so there is nothing else to choose.
+    return null;
   }
   // A published advisory against the installed version is almost never wrong.
   if (status === "resolved" && reason === "false_positive" && kind === "sca") {
@@ -290,6 +335,9 @@ export function updateVulnerabilityStatus(
     status: VulnerabilityStatus;
     resolution_reason?: ResolutionReason | null;
     resolution_comment?: string | null;
+    /** Accepted risk only, both or neither: extra time on top of the severity-set due date. */
+    extension_days?: number | null;
+    extension_justification?: string | null;
   }
 ) {
   return apiFetch<Vulnerability>(`/projects/${projectId}/vulnerabilities/${vulnerabilityId}/status`, {

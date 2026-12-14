@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -329,7 +330,7 @@ function AdminUsers() {
         </div>
       )}
       <Dialog open={declineTarget !== null} onOpenChange={(open) => !open && setDeclineTarget(null)}>
-        <DialogContent>
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Decline access request</DialogTitle>
             <DialogDescription>
@@ -337,13 +338,15 @@ function AdminUsers() {
               optional and is included in that email.
             </DialogDescription>
           </DialogHeader>
-          <Textarea
-            aria-label="Reason (optional)"
-            placeholder="Reason (optional)"
-            maxLength={500}
-            value={declineReason}
-            onChange={(e) => setDeclineReason(e.target.value)}
-          />
+          <DialogBody>
+            <Textarea
+              aria-label="Reason (optional)"
+              placeholder="Reason (optional)"
+              maxLength={500}
+              value={declineReason}
+              onChange={(e) => setDeclineReason(e.target.value)}
+            />
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeclineTarget(null)}>
               Cancel
@@ -378,7 +381,7 @@ function AdminUsers() {
         onConfirm={() => roleTarget && roleMutation.mutate(roleTarget)}
       />
       <Dialog open={deleteTargetId !== null} onOpenChange={(open) => !open && setDeleteTargetId(null)}>
-        <DialogContent>
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Delete user</DialogTitle>
             <DialogDescription>

@@ -272,3 +272,56 @@ def render_risk_acceptance_html(project_name: str, items: list, generated_at: da
 async def render_risk_acceptance_pdf(project_name: str, items: list, generated_at: datetime | None = None) -> bytes:
     html = render_risk_acceptance_html(project_name, items, generated_at)
     return await asyncio.to_thread(_html_to_pdf_sync, html)
+
+
+def render_risk_export_html(
+    project_name: str, items: list, total: int | None = None, generated_at: datetime | None = None
+) -> str:
+    """The member-facing risk acceptance export: tables only (no <pre>, see the split-crash note above), the
+    justification capped at _RISK_COMMENT_MAX_CHARS, all text cp1252-safe, at most _MAX_RISK_ROWS rows."""
+    total = len(items) if total is None else total
+
+    def day(d) -> str:
+        return d.strftime("%Y-%m-%d") if d else "-"
+
+    rows = []
+    for i in items[:_MAX_RISK_ROWS]:
+        comment = i.comment or ""
+        if len(comment) > _RISK_COMMENT_MAX_CHARS:
+            comment = comment[:_RISK_COMMENT_MAX_CHARS] + "... (truncated; see the CSV)"
+        severity = (i.severity or "-").lower()
+        rows.append(
+            {
+                "severity": _pdf_text(severity),
+                "severity_class": severity.split(" ")[0],
+                "finding": _pdf_text(i.rule_name or i.rule_id or "-"),
+                "file": _pdf_text(i.file_path),
+                "fingerprint": (i.fingerprint or "")[:12],
+                "status": _pdf_text(i.status_label or "-"),
+                "extension": _pdf_text(i.extension_label or "none"),
+                "requested_by": _pdf_text(i.requested_by_name or i.requested_by_email or "-"),
+                "role": _pdf_text(i.requested_by_role or "-"),
+                "requested_at": day(i.requested_at),
+                "due_date": day(i.due_date),
+                "accepted_until": day(i.accepted_until),
+                "days_remaining": "-" if i.days_remaining is None else str(i.days_remaining),
+                "approved_by": _pdf_text(i.reviewed_by_name or "-"),
+                "approved_at": day(i.reviewed_at),
+                "comment": _pdf_text(comment),
+            }
+        )
+    return _env.get_template("risk_acceptance_export.html.j2").render(
+        project_name=_pdf_text(project_name),
+        rows=rows,
+        total=total,
+        truncated=total > _MAX_RISK_ROWS,
+        truncation_note=f"Showing the first {_MAX_RISK_ROWS} of {total} risk acceptances.",
+        generated_at=(generated_at or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M UTC"),
+    )
+
+
+async def render_risk_export_pdf(
+    project_name: str, items: list, total: int | None = None, generated_at: datetime | None = None
+) -> bytes:
+    html = render_risk_export_html(project_name, items, total, generated_at)
+    return await asyncio.to_thread(_html_to_pdf_sync, html)

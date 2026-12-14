@@ -69,6 +69,12 @@ ENV SCANNER_RULES_DIR=/usr/local/share/zerostrike/rules
 ARG SCANNER_REF
 ENV SCANNER_BUILD_REF=${SCANNER_REF}
 
+# The portal's own release version, baked by the release pipeline from the git tag (--build-arg
+# PORTAL_VERSION=1.4.0). A major or minor change makes an admin broadcast DRAFT at startup (never a send).
+# Unset stays "0.0.0-dev": no draft until it is set.
+ARG PORTAL_VERSION=0.0.0-dev
+ENV PORTAL_VERSION=${PORTAL_VERSION}
+
 WORKDIR /app
 # ponytail: one COPY, not two — Railway's remote build cache has been observed
 # returning "failed to calculate checksum of ref ...: not found" on a stale/evicted

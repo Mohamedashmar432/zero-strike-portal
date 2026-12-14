@@ -291,6 +291,7 @@ def test_auditor_lists_projects_and_reads_compliance_but_cannot_change_anything(
     listed = client.get(f"{API}/projects", headers=auditor).json()
     assert any(p["id"] == pid for p in listed["items"])
     assert client.get(f"{API}/projects/{pid}/compliance-audits", headers=auditor).status_code == 200
+    assert client.get(f"{API}/projects/{pid}/risk-acceptances", headers=auditor).status_code == 200
     # No membership: project data is not readable, and nothing is writable.
     assert client.get(f"{API}/projects/{pid}/vulnerabilities", headers=auditor).status_code == 403
     assert client.get(f"{API}/scans/{world['scan_id']}", headers=auditor).status_code == 403

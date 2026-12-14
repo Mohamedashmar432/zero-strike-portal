@@ -8,6 +8,7 @@ wrap these in `asyncio.to_thread` rather than this module growing an async API.
 
 import smtplib
 import ssl
+from datetime import datetime, timezone
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -19,6 +20,31 @@ from app.core.config import settings
 from app.core.email_templates import INK, MONO, MUTED, SIGNAL, to_html
 
 logger = structlog.get_logger(__name__)
+
+# Process-local hint for the admin notification settings page: when did a send last get through, when did one
+# last fail and with what exception class. Never carries a recipient. Resets on restart (the alert and the
+# system logs are the record); updated only by `send_email`.
+email_health: dict = {"last_success_at": None, "last_failure_at": None, "last_failure_type": None}
+
+# SMTP replies that blame one address, not the relay: a bad or unknown mailbox. These must not raise the
+# portal-wide "Outbound email is failing" alert (one refused test address once did).
+_RECIPIENT_REFUSAL_CODES = frozenset({550, 551, 552, 553})
+
+
+def is_recipient_refusal(exc: BaseException) -> bool:
+    """True when the relay refused this one recipient (or the message for it) rather than failing as a
+    transport: `SMTPRecipientsRefused`, or a 550-553 reply to DATA. Connection, TLS, auth and 4xx/421 are
+    transport faults and are NOT refusals."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return True
+    if isinstance(exc, smtplib.SMTPDataError):
+        return getattr(exc, "smtp_code", None) in _RECIPIENT_REFUSAL_CODES
+    return False
+
+
+def get_email_health() -> dict:
+    return dict(email_health)
+
 
 _SANS = "Archivo,'Segoe UI',Helvetica,Arial,sans-serif"
 
@@ -100,11 +126,17 @@ def send_email(
             if settings.smtp_username and settings.smtp_password:
                 server.login(settings.smtp_username, settings.smtp_password)
             server.sendmail(settings.smtp_from_address, [to_address], message.as_string())
+        email_health["last_success_at"] = datetime.now(timezone.utc)
     except Exception as exc:
+        email_health["last_failure_at"] = datetime.now(timezone.utc)
+        email_health["last_failure_type"] = type(exc).__name__
         # ERROR, so `portal.error` tells a developer: a configured SMTP host that fails is a fault, unlike
         # the unset-host warning above, which is configuration. No exc_info and no recipient: smtplib's
         # messages can carry the address, and this row is persisted and posted to a channel.
-        logger.error(
+        # A refused recipient is that address's problem, not a portal fault: WARNING, so it does not feed
+        # `portal.error`.
+        log = logger.warning if is_recipient_refusal(exc) else logger.error
+        log(
             "SMTP send failed",
             error_type=type(exc).__name__,
             smtp_code=getattr(exc, "smtp_code", None),

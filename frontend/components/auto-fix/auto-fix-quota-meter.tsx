@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -118,7 +119,7 @@ export function AutoFixQuotaMeter({ scanId }: { scanId: string }) {
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>Auto-fix allowance</DialogTitle>
             <DialogDescription>
@@ -130,69 +131,71 @@ export function AutoFixQuotaMeter({ scanId }: { scanId: string }) {
               repository starts with a fresh allowance of {quota.default_limit}.
             </DialogDescription>
           </DialogHeader>
+          <DialogBody>
 
-          {hasPending ? (
-            <p className="rounded-sm border-l-2 border-severity-medium bg-severity-medium-tint px-3 py-2 text-[13px] text-severity-medium">
-              A request for this scan is already awaiting review. You&apos;ll see the new
-              allowance here once it&apos;s decided.
-            </p>
-          ) : (
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="quota-amount" className="legend text-muted-foreground">
-                  Additional findings needed
-                </Label>
-                <Input
-                  id="quota-amount"
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  aria-invalid={!amountValid}
-                />
-                {!amountValid && (
-                  <p className="font-mono text-[11px] text-destructive">
-                    Enter a whole number between 1 and 500.
+            {hasPending ? (
+              <p className="rounded-sm border-l-2 border-severity-medium bg-severity-medium-tint px-3 py-2 text-[13px] text-severity-medium">
+                A request for this scan is already awaiting review. You&apos;ll see the new
+                allowance here once it&apos;s decided.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="quota-amount" className="legend text-muted-foreground">
+                    Additional findings needed
+                  </Label>
+                  <Input
+                    id="quota-amount"
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    aria-invalid={!amountValid}
+                  />
+                  {!amountValid && (
+                    <p className="font-mono text-[11px] text-destructive">
+                      Enter a whole number between 1 and 500.
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="quota-reason" className="legend text-muted-foreground">
+                    Purpose
+                  </Label>
+                  <Textarea
+                    id="quota-reason"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="What are you remediating, and why does it need more than the standard allowance?"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Required. Approving extra allowance authorises additional AI spend, so the
+                    reviewer needs to know what it is for.
                   </p>
-                )}
+                </div>
               </div>
+            )}
 
-              <div className="space-y-1.5">
-                <Label htmlFor="quota-reason" className="legend text-muted-foreground">
-                  Purpose
-                </Label>
-                <Textarea
-                  id="quota-reason"
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="What are you remediating, and why does it need more than the standard allowance?"
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Required. Approving extra allowance authorises additional AI spend, so the
-                  reviewer needs to know what it is for.
-                </p>
-              </div>
-            </div>
-          )}
+            {lastDecided && (
+              <p className="border-t border-hairline pt-3 text-[11px] leading-relaxed text-muted-foreground">
+                Last decision:{" "}
+                <span
+                  className={
+                    lastDecided.status === "approved"
+                      ? "text-status-success"
+                      : "text-severity-critical"
+                  }
+                >
+                  {lastDecided.status}
+                </span>
+                {lastDecided.granted_additional ? ` (+${lastDecided.granted_additional})` : ""}
+                {lastDecided.decision_note ? ` — “${lastDecided.decision_note}”` : ""}
+              </p>
+            )}
 
-          {lastDecided && (
-            <p className="border-t border-hairline pt-3 text-[11px] leading-relaxed text-muted-foreground">
-              Last decision:{" "}
-              <span
-                className={
-                  lastDecided.status === "approved"
-                    ? "text-status-success"
-                    : "text-severity-critical"
-                }
-              >
-                {lastDecided.status}
-              </span>
-              {lastDecided.granted_additional ? ` (+${lastDecided.granted_additional})` : ""}
-              {lastDecided.decision_note ? ` — “${lastDecided.decision_note}”` : ""}
-            </p>
-          )}
-
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>
               {hasPending ? "Close" : "Cancel"}

@@ -1,16 +1,16 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Database, RotateCcw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, RotateCcw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { EmptyState } from "@/components/common/empty-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -104,19 +104,6 @@ export default function DataSettingsPage() {
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to reap scans"),
   });
-
-  if (!isAdmin) {
-    return (
-      <div className="max-w-2xl space-y-6">
-        <Header />
-        <EmptyState
-          icon={Database}
-          title="Admins only"
-          description="Only portal admins can view or delete portal data."
-        />
-      </div>
-    );
-  }
 
   const categories = stats?.categories ?? [];
   const byKey = Object.fromEntries(categories.map((c) => [c.key, c]));
@@ -321,7 +308,7 @@ export default function DataSettingsPage() {
           if (!open) setConfirmText("");
         }}
       >
-        <DialogContent>
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Delete portal data</DialogTitle>
             <DialogDescription>
@@ -329,32 +316,34 @@ export default function DataSettingsPage() {
               {totalAffected === 1 ? "" : "s"} from <strong>{scopeLabel}</strong>. There is no undo.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <ul className="space-y-1 text-sm">
-              {affected.map((c) => (
-                <li key={c.key} className="flex items-center justify-between gap-4">
-                  <span>{c.label}</span>
-                  <span className="font-mono text-muted-foreground">
-                    {c.total.toLocaleString()}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <div className="space-y-2">
-              <Label htmlFor="confirm">
-                Type <span className="font-mono font-semibold">{CONFIRM_PHRASE}</span> to confirm
-              </Label>
-              <Input
-                id="confirm"
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={CONFIRM_PHRASE}
-                className="font-mono"
-              />
+          <DialogBody>
+            <div className="space-y-3 py-2">
+              <ul className="space-y-1 text-sm">
+                {affected.map((c) => (
+                  <li key={c.key} className="flex items-center justify-between gap-4">
+                    <span>{c.label}</span>
+                    <span className="font-mono text-muted-foreground">
+                      {c.total.toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="space-y-2">
+                <Label htmlFor="confirm">
+                  Type <span className="font-mono font-semibold">{CONFIRM_PHRASE}</span> to confirm
+                </Label>
+                <Input
+                  id="confirm"
+                  value={confirmText}
+                  onChange={(e) => setConfirmText(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={CONFIRM_PHRASE}
+                  className="font-mono"
+                />
+              </div>
             </div>
-          </div>
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
               Cancel

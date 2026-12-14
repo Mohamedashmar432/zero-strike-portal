@@ -11,6 +11,7 @@ from app.models.ai_scan_insight import AIScanInsight
 from app.models.ai_usage_event import AIUsageEvent
 from app.models.api_key import ApiKey
 from app.models.audit_log import AuditLog
+from app.models.broadcast import Broadcast, BroadcastDelivery, BroadcastState
 from app.models.auto_fix_quota import AutoFixQuotaRequest, ScanAutoFixQuota
 from app.models.compliance_audit import ComplianceAudit
 from app.models.finding import Finding
@@ -39,6 +40,7 @@ from app.models.advisory_watch_state import AdvisoryWatchState
 from app.models.dependency_inventory import DependencyInventory
 from app.models.live_dependency_alert import LiveDependencyAlert
 from app.models.scan_engine import CustomRule, NoisyRuleAlert, RuleOverride, RulePackVersion
+from app.models.review_message import ReviewMessage
 from app.models.risk_acknowledgement import RiskAcknowledgementBatch
 from app.models.vulnerability import Vulnerability
 from app.models.workspace_settings import WorkspaceSettings
@@ -109,6 +111,10 @@ async def connect_to_mongo() -> None:
             LiveDependencyAlert,
             AdvisoryWatchState,
             RiskAcknowledgementBatch,
+            ReviewMessage,
+            Broadcast,
+            BroadcastDelivery,
+            BroadcastState,
         ],
     )
     await ensure_distributed_indexes()

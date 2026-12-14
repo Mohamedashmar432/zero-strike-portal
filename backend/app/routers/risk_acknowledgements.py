@@ -1,8 +1,8 @@
 """Risk acceptances of a project and the admin-sent acknowledgement of them
 (docs/RISK_ACCEPT_REVIEW_AND_VULN_REDESIGN.md).
 
-Reads are member-gated and mask recipient addresses; sending, resending and the report previews are portal
-admin only; the project owner acknowledges from the portal; and a recipient may acknowledge from the
+Reads are member-gated and mask recipient addresses; the CSV/PDF export is open to every member, viewer and
+auditor (masked, redacted); sending and resending are portal admin only; the project owner acknowledges from the portal; and a recipient may acknowledge from the
 emailed link with no sign-in, through the two public routes at the bottom (token in the body, per-IP rate
 limit, one identical 404 for every bad token).
 """
@@ -32,8 +32,8 @@ from app.schemas.risk_acknowledgement import (
     RiskAckCreateRequest,
     RiskAckListResponse,
 )
-from app.services import project_service, risk_acknowledgement_service as svc
-from app.services import pdf_report_service
+from app.services import audit_service, finding_review_service, project_service, risk_acknowledgement_service as svc
+from app.services import pdf_report_service, secret_redaction
 
 router = APIRouter(tags=["risk-acknowledgements"])
 public_router = APIRouter(tags=["risk-acknowledgements"])
@@ -124,7 +124,7 @@ def _filename(project_name: str, ext: str) -> str:
 @router.get("/projects/{project_id}/risk-acceptances", response_model=RiskAcceptanceListResponse)
 async def list_risk_acceptances(
     project_id: str,
-    review_status: str = Query("all", pattern="^(all|accepted|pending)$"),
+    review_status: str = Query("all", pattern="^(all|accepted|provisional|in_review|pending)$"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     user: User = Depends(get_current_user),
@@ -132,20 +132,26 @@ async def list_risk_acceptances(
     """Every finding of the project with an accepted-risk review: who asked and why, who approved and
     when, and whether the owner has acknowledged that decision."""
     await project_service.get_project_or_404(project_id)
-    await project_service.require_member(project_id, user)
+    await project_service.require_member_or_auditor(project_id, user)
     is_admin = user.role == "admin"
+    is_auditor = user.role == "auditor"
 
     base = {"project_id": project_id, "review.kind": "accepted_risk"}
-    statuses = ["accepted", "pending"] if review_status == "all" else [review_status]
+    statuses = ["accepted", "provisional", "in_review", "pending"] if review_status == "all" else [review_status]
     query = Vulnerability.find({**base, "review.status": {"$in": statuses}})
     total = await query.count()
     rows = await query.sort("-review.requested_at").skip((page - 1) * page_size).limit(page_size).to_list()
     accepted_count = await Vulnerability.find({**base, "review.status": "accepted"}).count()
     pending_count = await Vulnerability.find({**base, "review.status": "pending"}).count()
+    provisional_count = await Vulnerability.find({**base, "review.status": "provisional"}).count()
+    in_review_count = await Vulnerability.find({**base, "review.status": "in_review"}).count()
 
     batches = await RiskAcknowledgementBatch.find({"project_id": project_id}).sort("-created_at").limit(50).to_list()
     live = await svc.live_reviews(batches)
     show = (lambda e: e) if is_admin else svc.mask_email
+    # An auditor reads the same rows as the export: masked addresses, redacted and clipped justification.
+    row_email = (lambda e: svc.mask_email(e) if e else e) if is_auditor else (lambda e: e)
+    names, _roles = await finding_review_service.review_people(rows)
     ack_emails = await svc.emails_for(
         {v.review.requested_by_user_id for v in rows}
         | {v.review.reviewed_by_user_id for v in rows if v.review.reviewed_by_user_id}
@@ -181,11 +187,20 @@ async def list_risk_acceptances(
                 kind=v.current_kind,
                 file_path=v.review.file_path,
                 review_status=v.review.status,
-                comment=v.review.request_comment,
-                requested_by_email=ack_emails.get(v.review.requested_by_user_id),
+                comment=(
+                    secret_redaction.redact(v.review.request_comment or "")[:2000]
+                    if is_auditor
+                    else v.review.request_comment
+                ),
+                requested_by_email=row_email(ack_emails.get(v.review.requested_by_user_id)),
+                requested_by_name=names.get(v.review.requested_by_user_id),
                 requested_at=as_utc(v.review.requested_at),
-                reviewed_by_email=ack_emails.get(v.review.reviewed_by_user_id or ""),
+                reviewed_by_email=row_email(ack_emails.get(v.review.reviewed_by_user_id or "")),
                 reviewed_at=as_utc(v.review.reviewed_at),
+                expires_at=as_utc(v.review.expires_at),
+                requested_expires_at=as_utc(v.review.requested_expires_at),
+                exempt=v.review.exempt,
+                awaiting=v.review.awaiting,
                 auto_accepted=(v.review.review_comment or "").startswith("Auto-accepted"),
                 ack_state=ack,
                 acknowledged_at=as_utc(done.acknowledged_at) if done else None,
@@ -215,25 +230,59 @@ async def list_risk_acceptances(
         page_size=page_size,
         accepted_count=accepted_count,
         pending_count=pending_count,
+        provisional_count=provisional_count,
+        in_review_count=in_review_count,
         unacknowledged_count=unacknowledged,
         latest_batch=latest,
     )
 
 
+def _export_filename(project_name: str, ext: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", project_name.lower()).strip("-") or "project"
+    return f"risk-acceptances-{slug}-{datetime.now(timezone.utc).strftime('%Y%m%d')}.{ext}"
+
+
+_EXPORT_STATUS_PATTERN = "^(all|accepted|provisional|in_review|pending)$"
+
+
 @router.get("/projects/{project_id}/risk-acceptances/report.pdf")
-async def risk_acceptances_pdf(project_id: str, user: User = Depends(require_admin)):
-    """Preview of what an acknowledgement request would attach, from the live accepted risks."""
+async def risk_acceptances_pdf(
+    project_id: str,
+    review_status: str = Query("all", pattern=_EXPORT_STATUS_PATTERN),
+    user: User = Depends(get_current_user),
+):
+    """The project's risk acceptances as a PDF, for any member, viewer or auditor. Requester addresses are
+    masked and justifications redacted; at most 2000 rows."""
     project = await project_service.get_project_or_404(project_id)
-    items = await svc.snapshot(await svc.eligible_items(project_id))
-    pdf = await pdf_report_service.render_risk_acceptance_pdf(project.name, items)
-    return _download(pdf, "application/pdf", _filename(project.name, "pdf"))
+    await project_service.require_member_or_auditor(project_id, user)
+    items, total = await svc.export_items(project_id, review_status)
+    pdf = await pdf_report_service.render_risk_export_pdf(project.name, items, total)
+    await _audit_export(project_id, user, "pdf", len(items), review_status)
+    return _download(pdf, "application/pdf", _export_filename(project.name, "pdf"))
 
 
 @router.get("/projects/{project_id}/risk-acceptances/report.csv")
-async def risk_acceptances_csv(project_id: str, user: User = Depends(require_admin)):
+async def risk_acceptances_csv(
+    project_id: str,
+    review_status: str = Query("all", pattern=_EXPORT_STATUS_PATTERN),
+    user: User = Depends(get_current_user),
+):
     project = await project_service.get_project_or_404(project_id)
-    items = await svc.snapshot(await svc.eligible_items(project_id))
-    return _download(svc.render_csv(items), "text/csv; charset=utf-8", _filename(project.name, "csv"))
+    await project_service.require_member_or_auditor(project_id, user)
+    items, total = await svc.export_items(project_id, review_status)
+    await _audit_export(project_id, user, "csv", len(items), review_status)
+    return _download(svc.render_export_csv(items, total), "text/csv; charset=utf-8", _export_filename(project.name, "csv"))
+
+
+async def _audit_export(project_id: str, user: User, fmt: str, rows: int, review_status: str) -> None:
+    await audit_service.record(
+        "Risk Acceptance Report Exported",
+        actor_user_id=str(user.id),
+        project_id=project_id,
+        target_type="project",
+        target_id=project_id,
+        metadata={"format": fmt, "rows": rows, "review_status": review_status},
+    )
 
 
 # --- acknowledgement batches -------------------------------------------------------------------------

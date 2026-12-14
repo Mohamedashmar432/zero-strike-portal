@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -74,66 +74,68 @@ function ChannelForm({
           A Teams (or compatible) incoming webhook. Each channel receives only the alerts ticked below.
         </DialogDescription>
       </DialogHeader>
+      <DialogBody>
 
-      <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1">
-        <div className="space-y-1.5">
-          <Label htmlFor="wh-name">Name</Label>
-          <Input id="wh-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="thinkshield-incidents" />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="wh-url">Webhook URL</Label>
-          <Input
-            id="wh-url"
-            type="password"
-            autoComplete="off"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder={channel ? `Leave blank to keep the current URL (${channel.url_host})` : "https://…"}
-          />
-          <p className="text-xs text-muted-foreground">Stored encrypted and never shown again.</p>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <Label htmlFor="wh-enabled">Enabled</Label>
-          <Switch id="wh-enabled" checked={enabled} onCheckedChange={setEnabled} aria-label="Enabled" />
+        <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1">
+          <div className="space-y-1.5">
+            <Label htmlFor="wh-name">Name</Label>
+            <Input id="wh-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="thinkshield-incidents" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="wh-url">Webhook URL</Label>
+            <Input
+              id="wh-url"
+              type="password"
+              autoComplete="off"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder={channel ? `Leave blank to keep the current URL (${channel.url_host})` : "https://…"}
+            />
+            <p className="text-xs text-muted-foreground">Stored encrypted and never shown again.</p>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="wh-enabled">Enabled</Label>
+            <Switch id="wh-enabled" checked={enabled} onCheckedChange={setEnabled} aria-label="Enabled" />
+          </div>
+
+          <div className="space-y-2">
+            <Label>Alerts</Label>
+            {[...groups.entries()].map(([group, items]) => (
+              <fieldset key={group} className="space-y-1 rounded-lg border border-border p-2.5">
+                <legend className="legend px-1 text-muted-foreground">{group}</legend>
+                {items.map((e) => (
+                  <label key={e.key} className="flex items-start gap-2 text-sm" title={e.description}>
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-4"
+                      checked={selected.includes(e.key)}
+                      onChange={() => toggleEvent(e.key)}
+                    />
+                    <span>
+                      {e.label}
+                      <span className="block text-xs text-muted-foreground">{e.description}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+
+          <div className="space-y-2">
+            <Label>Projects</Label>
+            <ProjectPicker projects={projects} value={projectIds} onChange={setProjectIds} />
+          </div>
+
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>
+              Include scheduled digest
+              <span className="block text-xs text-muted-foreground">Also receives the daily or weekly summary card.</span>
+            </span>
+            <Switch checked={includeDigest} onCheckedChange={setIncludeDigest} aria-label="Include scheduled digest" />
+          </label>
         </div>
 
-        <div className="space-y-2">
-          <Label>Alerts</Label>
-          {[...groups.entries()].map(([group, items]) => (
-            <fieldset key={group} className="space-y-1 rounded-lg border border-border p-2.5">
-              <legend className="legend px-1 text-muted-foreground">{group}</legend>
-              {items.map((e) => (
-                <label key={e.key} className="flex items-start gap-2 text-sm" title={e.description}>
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 size-4"
-                    checked={selected.includes(e.key)}
-                    onChange={() => toggleEvent(e.key)}
-                  />
-                  <span>
-                    {e.label}
-                    <span className="block text-xs text-muted-foreground">{e.description}</span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-          ))}
-        </div>
-
-        <div className="space-y-2">
-          <Label>Projects</Label>
-          <ProjectPicker projects={projects} value={projectIds} onChange={setProjectIds} />
-        </div>
-
-        <label className="flex items-center justify-between gap-3 text-sm">
-          <span>
-            Include scheduled digest
-            <span className="block text-xs text-muted-foreground">Also receives the daily or weekly summary card.</span>
-          </span>
-          <Switch checked={includeDigest} onCheckedChange={setIncludeDigest} aria-label="Include scheduled digest" />
-        </label>
-      </div>
-
+      </DialogBody>
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>
           Cancel
@@ -162,7 +164,7 @@ export function ChannelDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent size="lg">
         {open && (
           <ChannelForm
             channel={channel}

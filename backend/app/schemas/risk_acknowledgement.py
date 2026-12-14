@@ -75,12 +75,18 @@ class RiskAcceptanceRow(BaseModel):
     severity: str | None
     kind: str | None
     file_path: str
-    review_status: Literal["pending", "accepted"]
+    review_status: Literal["pending", "provisional", "in_review", "accepted"]
     comment: str
     requested_by_email: str | None
+    requested_by_name: str | None = None
     requested_at: datetime
     reviewed_by_email: str | None
     reviewed_at: datetime | None
+    #: When CI stops ignoring it (the remediation due date while pending); None for a row from before due dates existed.
+    expires_at: datetime | None = None
+    requested_expires_at: datetime | None = None
+    exempt: bool = False
+    awaiting: Literal["requester", "admin"] | None = None
     auto_accepted: bool
     #: acknowledged: a recipient acknowledged this very decision. awaiting: it is in a batch that is still
     #: open. none: never sent (or a pending request, which has nothing to acknowledge yet).
@@ -98,6 +104,8 @@ class RiskAcceptanceListResponse(BaseModel):
     page_size: int
     accepted_count: int
     pending_count: int
+    provisional_count: int = 0
+    in_review_count: int = 0
     unacknowledged_count: int
     latest_batch: RiskAckBatchOut | None
 

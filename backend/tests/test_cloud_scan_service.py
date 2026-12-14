@@ -255,8 +255,10 @@ def test_scanner_binary_missing_gives_actionable_message(client, monkeypatch, tm
         await css.run_cloud_scan(str(scan.id))
         reloaded = await Scan.get(scan.id)
         assert reloaded.status == "failed"
-        assert "not available on this server" in reloaded.error_message
-        assert "contact an administrator" in reloaded.error_message
+        # Portal-side failure: members see the generic line; the raw detail is admin-only.
+        assert reloaded.error_message == css.PORTAL_FAILURE_MESSAGE
+        assert "not available on this server" in reloaded.admin_error_detail
+        assert "contact an administrator" in reloaded.admin_error_detail
         assert reloaded.quota_exempt is True
 
     asyncio.run(run())

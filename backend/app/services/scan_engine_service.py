@@ -497,6 +497,14 @@ async def _insert_next_version(
     return pack
 
 
+async def _announce_pack(pack: RulePackVersion) -> None:
+    """A rule-pack version is live: draft a broadcast for admins to review. Nothing is sent to users until
+    an admin approves it. Never raises."""
+    from app.services import broadcast_service
+
+    await broadcast_service.on_rule_pack(pack.version, pack.changelog or "")
+
+
 async def publish(changelog: str, user: User) -> RulePackVersion:
     if not changelog.strip():
         raise _bad("A changelog line is required to publish")
@@ -512,6 +520,7 @@ async def publish(changelog: str, user: User) -> RulePackVersion:
         target_id=str(pack.version),
         metadata={"version": pack.version, "changelog": pack.changelog, "changes": changes},
     )
+    await _announce_pack(pack)
     return pack
 
 
@@ -553,6 +562,7 @@ async def roll_back(version: int, changelog: str | None, user: User) -> RulePack
         target_id=str(pack.version),
         metadata={"version": pack.version, "rolled_back_from": version},
     )
+    await _announce_pack(pack)
     return pack
 
 
