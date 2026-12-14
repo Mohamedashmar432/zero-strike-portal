@@ -6,8 +6,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClie
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ApiError, retryUnlessForbiddenOrMissing } from "@/lib/api/client";
 import { inviteMember, listMembers, removeMember, updateMemberRole } from "@/lib/api/project-members";
 import { refetchWhileAnyScanOrAiActive } from "@/lib/api/polling";
@@ -257,6 +258,9 @@ function OverviewTab({ projectId }: { projectId: string }) {
   );
 }
 
+const MEMBER_ROLE_ITEMS = { owner: "Project Admin", collaborator: "Member", viewer: "Viewer" };
+const INVITE_ROLE_ITEMS = { collaborator: "Member", viewer: "Viewer" };
+
 function MembersTab({ projectId, myRole }: { projectId: string; myRole: string | undefined }) {
   const queryClient = useQueryClient();
   const { user: currentUser } = useAuth();
@@ -266,6 +270,7 @@ function MembersTab({ projectId, myRole }: { projectId: string; myRole: string |
   });
   const {
     register,
+    control,
     handleSubmit,
     reset,
     formState: { errors },
@@ -314,29 +319,42 @@ function MembersTab({ projectId, myRole }: { projectId: string; myRole: string |
     <div className="space-y-4">
       {/* Inviting, like role changes and removing *others*, is owner/admin-gated. */}
       {canManage(myRole) && (
-        <form onSubmit={handleSubmit((values) => invite.mutate(values))} className="flex items-end gap-2">
-          <div className="flex-1 space-y-2">
-            <Label htmlFor="invite-email">Invite by email</Label>
-            <Input id="invite-email" type="email" {...register("email")} />
-            {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
+        <form onSubmit={handleSubmit((values) => invite.mutate(values))} className="space-y-1.5">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex min-w-64 flex-1 flex-col gap-2">
+              <Label htmlFor="invite-email">Invite by email</Label>
+              <Input id="invite-email" type="email" placeholder="name@thinkbridge.in" {...register("email")} />
+            </div>
+            <div className="flex w-40 flex-col gap-2">
+              <Label htmlFor="invite-role">Access</Label>
+              <Controller
+                control={control}
+                name="role"
+                render={({ field }) => (
+                  <Select
+                    value={field.value}
+                    onValueChange={(v) => field.onChange(v)}
+                    items={INVITE_ROLE_ITEMS}
+                  >
+                    <SelectTrigger id="invite-role" className="w-full" aria-label="Access">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="collaborator">Member</SelectItem>
+                      <SelectItem value="viewer">Viewer</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </div>
+            <Button type="submit" disabled={invite.isPending}>
+              {invite.isPending ? "Inviting…" : "Invite"}
+            </Button>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="invite-role">Access</Label>
-            <select
-              id="invite-role"
-              {...register("role")}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-            >
-              <option value="collaborator">Member</option>
-              <option value="viewer">Viewer</option>
-            </select>
-            <p className="max-w-56 text-xs text-muted-foreground">
-              Viewers can read scans and findings but cannot change anything.
-            </p>
-          </div>
-          <Button type="submit" disabled={invite.isPending}>
-            {invite.isPending ? "Inviting…" : "Invite"}
-          </Button>
+          {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
+          <p className="text-xs text-muted-foreground">
+            Viewers can read scans and findings but cannot change anything.
+          </p>
         </form>
       )}
       <FilterBar
@@ -382,41 +400,32 @@ function MembersTab({ projectId, myRole }: { projectId: string; myRole: string |
                 <TableRow key={m.id}>
                   <TableCell className="font-mono text-xs">{m.invited_email}</TableCell>
                   <TableCell>
-                    <Badge variant="secondary">{roleLabel(m.role)}</Badge>
+                    {canManage(myRole) ? (
+                      <Select
+                        value={m.role}
+                        onValueChange={(v) => {
+                          if (v && v !== m.role)
+                            updateRole.mutate({ memberId: m.id, role: v as "owner" | "collaborator" | "viewer" });
+                        }}
+                        items={MEMBER_ROLE_ITEMS}
+                        disabled={updateRole.isPending}
+                      >
+                        <SelectTrigger className="w-40" aria-label={`Role for ${m.invited_email}`}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="owner">Project Admin</SelectItem>
+                          <SelectItem value="collaborator">Member</SelectItem>
+                          <SelectItem value="viewer">Viewer</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Badge variant="secondary">{roleLabel(m.role)}</Badge>
+                    )}
                   </TableCell>
                   <TableCell>{m.status === "pending" ? "Pending" : "Accepted"}</TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-2">
-                      {canManage(myRole) && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            updateRole.mutate({
-                              memberId: m.id,
-                              role: m.role === "owner" ? "collaborator" : "owner",
-                            })
-                          }
-                          disabled={updateRole.isPending}
-                        >
-                          {m.role === "owner" ? "Demote" : `Promote to ${roleLabel("owner")}`}
-                        </Button>
-                      )}
-                      {canManage(myRole) && m.role !== "owner" && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            updateRole.mutate({
-                              memberId: m.id,
-                              role: m.role === "viewer" ? "collaborator" : "viewer",
-                            })
-                          }
-                          disabled={updateRole.isPending}
-                        >
-                          {m.role === "viewer" ? "Allow changes" : "Make read-only"}
-                        </Button>
-                      )}
                       {isSelf && m.role !== "owner" && (
                         <Button
                           variant="destructive"
