@@ -188,12 +188,21 @@ export default function AutoFixRequestsPage() {
               {items.map((r) => (
                 <TableRow key={r.id}>
                   <TableCell>
-                    <Link
-                      href={`/projects/${r.project_id}/auto-fix/${r.scan_id}`}
-                      className="font-mono text-[13px] font-semibold text-foreground underline-offset-4 transition-colors hover:text-signal hover:underline"
-                    >
-                      {r.project_name ?? r.project_id}
-                    </Link>
+                    {r.project_name ? (
+                      <Link
+                        href={`/projects/${r.project_id}/auto-fix/${r.scan_id}`}
+                        className="font-mono text-[13px] font-semibold text-foreground underline-offset-4 transition-colors hover:text-signal hover:underline"
+                      >
+                        {r.project_name}
+                      </Link>
+                    ) : (
+                      <span
+                        className="font-mono text-[13px] font-semibold text-muted-foreground"
+                        title={r.project_id}
+                      >
+                        Deleted project
+                      </span>
+                    )}
                     <span className="block font-mono text-[10px] text-muted-foreground">
                       scan {r.scan_id.slice(0, 8)}
                     </span>
@@ -265,7 +274,7 @@ export default function AutoFixRequestsPage() {
               <span className="font-mono text-foreground">+{target?.requested_additional}</span>{" "}
               additional auto-fixable findings on one scan of{" "}
               <span className="font-mono text-foreground">
-                {target?.project_name ?? target?.project_id}
+                {target?.project_name ?? "Deleted project"}
               </span>
               . Approving raises that scan&apos;s ceiling only — other scans keep the standard
               allowance.

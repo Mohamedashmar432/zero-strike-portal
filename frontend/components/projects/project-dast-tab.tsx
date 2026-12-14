@@ -132,7 +132,16 @@ export function ProjectDastTab({ projectId }: ProjectDastTabProps) {
 
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium text-foreground">Scan Execution Profile</Label>
-                  <Select value={profile} onValueChange={(v) => v && setProfile(v)}>
+                  <Select
+                    value={profile}
+                    onValueChange={(v) => v && setProfile(v)}
+                    items={{
+                      passive: "Passive Baseline (Headers & SSL)",
+                      active_crawler: "Active Crawler (Links & Forms)",
+                      api_fuzzing: "API Fuzzing & SQLi/XSS Injections",
+                      bola_idor: "BOLA / IDOR Auth Escalation Probes",
+                    }}
+                  >
                     <SelectTrigger aria-label="Scan execution profile" className="text-xs">
                       <SelectValue />
                     </SelectTrigger>

@@ -1,6 +1,7 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
@@ -250,9 +251,9 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
               {history ? `${total} ${total === 1 ? "scan" : "scans"}${filtered ? " match" : ""}` : ""}
             </span>
           </CardTitle>
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5">
             <Select value={listRepo} onValueChange={(v) => { setListRepo(v ?? ALL); setPage(1); }}>
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label="Repository">
+              <SelectTrigger size="sm" className="w-36 min-w-0 shrink" aria-label="Repository">
                 <SelectValue>{listRepo === ALL ? "All repositories" : labelFor(listRepo)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -264,7 +265,7 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
                 ))}
               </SelectContent>
             </Select>
-            <div role="radiogroup" aria-label="Period" className="flex gap-1 rounded-md bg-muted p-1">
+            <div role="radiogroup" aria-label="Period" className="flex shrink-0 gap-0.5 rounded-md bg-muted p-0.5">
               {PERIOD_OPTIONS.map((o) => (
                 <button
                   key={o.value}
@@ -272,7 +273,7 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
                   role="radio"
                   aria-checked={period === o.value}
                   onClick={() => changePeriod(o.value)}
-                  className={`h-6 rounded px-2.5 text-xs ${
+                  className={`h-6 whitespace-nowrap rounded px-2 text-xs ${
                     period === o.value ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground"
                   }`}
                 >
@@ -281,32 +282,26 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
               ))}
             </div>
             {period === "day" && (
-              <Input type="date" aria-label="Day" className="h-8 w-36" value={day} max={todayDay()}
+              <Input type="date" aria-label="Day" className="h-8 w-32 min-w-0 shrink px-2 text-xs" value={day} max={todayDay()}
                 onChange={(e) => { setDay(e.target.value); setPage(1); }} />
             )}
             {period === "month" && (
               <>
-                <Input type="month" aria-label="Month" className="h-8 w-36" value={month} max={thisMonth()}
+                <Input type="month" aria-label="Month" className="h-8 w-32 min-w-0 shrink px-2 text-xs" value={month} max={thisMonth()}
                   onChange={(e) => { setMonth(e.target.value); setPage(1); }} />
                 {monthInvalid && <span role="alert" className="text-xs text-destructive">Use YYYY-MM.</span>}
               </>
             )}
             {period === "range" && (
               <>
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  From
-                  <Input type="date" aria-label="From date" className="h-8 w-32" value={fromDay} max={toDay || undefined}
-                    onChange={(e) => { setFromDay(e.target.value); setPage(1); }} />
-                </label>
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  To
-                  <Input type="date" aria-label="To date" className="h-8 w-32" value={toDay} min={fromDay || undefined}
-                    onChange={(e) => { setToDay(e.target.value); setPage(1); }} />
-                </label>
+                <Input type="date" aria-label="From date" title="From" className="h-8 w-28 min-w-0 shrink px-2 text-xs" value={fromDay} max={toDay || undefined}
+                  onChange={(e) => { setFromDay(e.target.value); setPage(1); }} />
+                <Input type="date" aria-label="To date" title="To" className="h-8 w-28 min-w-0 shrink px-2 text-xs" value={toDay} min={fromDay || undefined}
+                  onChange={(e) => { setToDay(e.target.value); setPage(1); }} />
               </>
             )}
             <Select value={status} onValueChange={(v) => { setStatus((v ?? ALL) as ScanStatus | typeof ALL); setPage(1); }}>
-              <SelectTrigger size="sm" className="w-full sm:w-32" aria-label="Status">
+              <SelectTrigger size="sm" className="w-28 min-w-0 shrink" aria-label="Status">
                 <SelectValue>{status === ALL ? "All statuses" : STATUS_OPTIONS.find((o) => o.value === status)?.label}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -317,7 +312,7 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
               </SelectContent>
             </Select>
             <Select value={scanType} onValueChange={(v) => { setScanType((v ?? ALL) as ScanType | typeof ALL); setPage(1); }}>
-              <SelectTrigger size="sm" className="w-full sm:w-28" aria-label="Type">
+              <SelectTrigger size="sm" className="w-24 min-w-0 shrink" aria-label="Type">
                 <SelectValue>{scanType === ALL ? "All types" : TYPE_OPTIONS.find((o) => o.value === scanType)?.label}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -328,8 +323,8 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
               </SelectContent>
             </Select>
             {filtered && (
-              <Button variant="ghost" size="sm" onClick={resetFilters}>
-                Reset
+              <Button variant="ghost" size="icon-sm" className="shrink-0" onClick={resetFilters} aria-label="Reset filters" title="Reset filters">
+                <RotateCcw className="size-3.5" />
               </Button>
             )}
           </div>

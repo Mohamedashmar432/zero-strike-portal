@@ -1,5 +1,6 @@
 "use client";
 
+import { canWriteProject } from "@/lib/auth/project-role";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -7,7 +8,6 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
-import { revokeApiKey, createApiKey, listApiKeys } from "@/lib/api/api-keys";
 import { ApiError, retryUnlessForbiddenOrMissing } from "@/lib/api/client";
 import { inviteMember, listMembers, removeMember, updateMemberRole } from "@/lib/api/project-members";
 import { refetchWhileAnyScanOrAiActive } from "@/lib/api/polling";
@@ -34,9 +34,7 @@ import { getProjectAiUsage } from "@/lib/api/ai";
 import { queryKeys } from "@/lib/api/query-keys";
 import { listScans, type Scan, type ScanStatus, type ScanType } from "@/lib/api/scans";
 import {
-  createApiKeySchema,
   inviteMemberSchema,
-  type CreateApiKeyInput,
   type InviteMemberInput,
 } from "@/lib/validation/project.schema";
 import { reauthRepoSchema, type ReauthRepoInput } from "@/lib/validation/repo-credential.schema";
@@ -47,13 +45,11 @@ import { EmptyState } from "@/components/common/empty-state";
 import { FilterBar } from "@/components/common/filter-bar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { PageHeader } from "@/components/layout/page-header";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -90,6 +86,7 @@ import { AiAnalyticsDashboard } from "@/components/ai/ai-analytics-dashboard";
 import { ProjectComplianceTab } from "@/components/projects/project-compliance-tab";
 import { ProjectComplianceConfigTab } from "@/components/projects/project-compliance-config-tab";
 import { ProjectAutoFixTab } from "@/components/projects/project-auto-fix-tab";
+import { ProjectTokensTab } from "@/components/projects/project-tokens-tab";
 import { ProjectSettingsTab } from "@/components/projects/project-settings-tab";
 import { ScanTypeBadge } from "@/components/scans/scan-type-badge";
 import { AiStatusBadge } from "@/components/scans/ai-status-badge";
@@ -474,7 +471,7 @@ function useCloudQuotaBlock(projectId: string) {
   return { message: quota && quotaTone(quota) === "full" ? quotaFullMessage(quota) : null };
 }
 
-function ScansTab({ projectId }: { projectId: string }) {
+function ScansTab({ projectId, canCreate }: { projectId: string; canCreate: boolean }) {
   // Status/type filters are sent to the server so they apply across every page, not just the
   // 20 rows loaded. Search stays client-side (it matches the repo label, resolved here).
   const [page, setPage] = useState(1);
@@ -523,9 +520,11 @@ function ScansTab({ projectId }: { projectId: string }) {
           CI/CD scans appear here once the pipeline runs the scanner and uploads. Cloud scans run on the
           server — open one to watch progress and review findings.
         </p>
-        <Button variant="outline" nativeButton={false} render={<Link href={`/projects/${projectId}/scans/new`} />}>
-          New scan
-        </Button>
+        {canCreate && (
+          <Button variant="outline" nativeButton={false} render={<Link href={`/projects/${projectId}/scans/new`} />}>
+            New scan
+          </Button>
+        )}
       </div>
       <FilterBar
         search={search}
@@ -1090,154 +1089,6 @@ function RepositoriesTab({
   );
 }
 
-function ApiKeysTab({ projectId }: { projectId: string }) {
-  const queryClient = useQueryClient();
-  const [revealedToken, setRevealedToken] = useState<string | null>(null);
-  const { data, isLoading } = useQuery({
-    queryKey: queryKeys.projects.apiKeys(projectId),
-    queryFn: () => listApiKeys(projectId),
-  });
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<CreateApiKeyInput>({
-    resolver: zodResolver(createApiKeySchema),
-    defaultValues: { expires_in_days: 90 },
-  });
-
-  const create = useMutation({
-    mutationFn: (values: CreateApiKeyInput) => createApiKey(projectId, values),
-    onSuccess: (key) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.projects.apiKeys(projectId) });
-      setRevealedToken(key.raw_token);
-      reset({ expires_in_days: 90 });
-    },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to create project token"),
-  });
-
-  const [revokeTarget, setRevokeTarget] = useState<{ id: string; label: string } | null>(null);
-  const revoke = useMutation({
-    mutationFn: (id: string) => revokeApiKey(id),
-    onSuccess: () => {
-      setRevokeTarget(null);
-      queryClient.invalidateQueries({ queryKey: queryKeys.projects.apiKeys(projectId) });
-      toast.success("Project token revoked");
-    },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed to revoke project token"),
-  });
-
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        Generate a project token here, then pass it to the thinkShield SAST scanner CLI with{" "}
-        <code>--token</code>. The token alone identifies this project — no project ID needed.
-      </p>
-      {revealedToken && (
-        <Alert className="border-severity-medium/50 bg-severity-medium/5">
-          <AlertTitle>Copy this token now — you won&apos;t be able to see it again.</AlertTitle>
-          <AlertDescription>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded bg-muted px-2 py-1 text-xs">{revealedToken}</code>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  navigator.clipboard.writeText(revealedToken);
-                  toast.success("Copied to clipboard");
-                }}
-              >
-                Copy
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setRevealedToken(null)}>
-                Dismiss
-              </Button>
-            </div>
-          </AlertDescription>
-        </Alert>
-      )}
-      <form onSubmit={handleSubmit((values) => create.mutate(values))} className="flex items-end gap-2">
-        <div className="space-y-2">
-          <Label htmlFor="key-label">Label</Label>
-          <Input id="key-label" {...register("label")} />
-          {errors.label && <p className="text-sm text-destructive">{errors.label.message}</p>}
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="key-expiry">Expires in (days)</Label>
-          <Input
-            id="key-expiry"
-            type="number"
-            {...register("expires_in_days", { valueAsNumber: true })}
-          />
-        </div>
-        <Button type="submit" disabled={create.isPending}>
-          {create.isPending ? "Generating…" : "Generate token"}
-        </Button>
-      </form>
-      <DataTableCard
-        isLoading={isLoading}
-        isError={false}
-        isEmpty={data?.items.length === 0}
-        emptyState={
-          <EmptyState
-            title="No project tokens yet"
-            description="Generate one below so the scanner can authenticate and upload results."
-          />
-        }
-      >
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Label</TableHead>
-              <TableHead>Prefix</TableHead>
-              <TableHead>Expires</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data?.items.map((k) => (
-              <TableRow key={k.id}>
-                <TableCell>{k.label}</TableCell>
-                <TableCell className="font-mono text-xs">{k.prefix}…</TableCell>
-                <TableCell>{new Date(k.expires_at).toLocaleDateString()}</TableCell>
-                <TableCell>
-                  <Badge variant={k.is_active ? "secondary" : "outline"}>
-                    {k.is_active ? "Active" : k.revoked_at ? "Revoked" : "Expired"}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  {k.is_active && (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => setRevokeTarget({ id: k.id, label: k.label })}
-                      disabled={revoke.isPending}
-                    >
-                      Revoke
-                    </Button>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </DataTableCard>
-      <ConfirmDialog
-        open={revokeTarget !== null}
-        onOpenChange={(o) => !o && setRevokeTarget(null)}
-        title="Revoke token?"
-        description={`Scanners using ${revokeTarget?.label ?? "this token"} stop authenticating at once. This cannot be undone.`}
-        confirmLabel="Revoke"
-        pendingLabel="Revoking…"
-        pending={revoke.isPending}
-        onConfirm={() => revokeTarget && revoke.mutate(revokeTarget.id)}
-      />
-    </div>
-  );
-}
-
 export default function ProjectDetailPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const router = useRouter();
@@ -1412,7 +1263,7 @@ export default function ProjectDetailPage() {
                 <LiveAlertsCard projectId={projectId} />
               </div>
             )}
-            {activeTab === "scans" && <ScansTab projectId={projectId} />}
+            {activeTab === "scans" && <ScansTab projectId={projectId} canCreate={canWriteProject(project?.my_role)} />}
             {activeTab === "dast" && <ProjectDastTab projectId={projectId} />}
             {activeTab === "attack-sim" && <ProjectAttackSimTab projectId={projectId} />}
             {activeTab === "audit" && isPortalAdmin && <ProjectAuditTab projectId={projectId} />}
@@ -1452,7 +1303,7 @@ export default function ProjectDetailPage() {
             {activeTab === "members" && (
               <MembersTab projectId={projectId} myRole={project?.my_role} />
             )}
-            {activeTab === "keys" && <ApiKeysTab projectId={projectId} />}
+            {activeTab === "keys" && <ProjectTokensTab projectId={projectId} myRole={project?.my_role} />}
             {activeTab === "settings" && <ProjectSettingsTab projectId={projectId} />}
           </div>
         </div>

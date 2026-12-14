@@ -164,7 +164,11 @@ export default function DataSettingsPage() {
             }}
           >
             <SelectTrigger id="scope" className="w-full">
-              <SelectValue />
+              <SelectValue>
+                {scope === ALL_PROJECTS
+                  ? "All projects (portal-wide)"
+                  : (selectedProject?.name ?? "Deleted project")}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL_PROJECTS}>All projects (portal-wide)</SelectItem>

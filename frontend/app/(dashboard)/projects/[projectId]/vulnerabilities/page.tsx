@@ -1,5 +1,6 @@
 "use client";
 
+import { canWriteProject } from "@/lib/auth/project-role";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -109,6 +110,7 @@ export default function VulnerabilitiesPage() {
     queryFn: () => listProjects(),
     enabled: projectFailed,
   });
+  const canWrite = canWriteProject(project?.my_role);
   const projectName = project?.name ?? projectList?.items.find((p) => p.id === projectId)?.name ?? "Project";
   const { data: scans } = useQuery({
     queryKey: queryKeys.projects.scans(projectId),
@@ -316,7 +318,7 @@ export default function VulnerabilitiesPage() {
                   sort={sort}
                   onSort={(c: SortColumn) => navigate({ sort: nextSort(sort, c) })}
                   selected={selected}
-                  canSelect
+                  canSelect={canWrite}
                   onToggleRow={(id) =>
                     setSelected((prev) => {
                       const n = new Set(prev);
@@ -359,6 +361,7 @@ export default function VulnerabilitiesPage() {
                 </div>
               )}
 
+              {canWrite && (
               <BulkActionBar
                 projectId={projectId}
                 selectedIds={[...selected]}
@@ -368,6 +371,7 @@ export default function VulnerabilitiesPage() {
                 onClear={() => setSelected(new Set())}
                 onOutcome={onOutcome}
               />
+              )}
             </div>
           </div>
 

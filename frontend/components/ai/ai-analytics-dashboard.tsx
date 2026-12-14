@@ -164,7 +164,11 @@ export function AiAnalyticsDashboard({
               : "Every LLM call made for this project."}
           </p>
         </div>
-        <Select value={String(days)} onValueChange={(v) => setDays(Number(v ?? 30))}>
+        <Select
+          value={String(days)}
+          onValueChange={(v) => setDays(Number(v ?? 30))}
+          items={Object.fromEntries(RANGES.map((r) => [r.value, r.label]))}
+        >
           <SelectTrigger className="w-40" aria-label="Time range">
             <SelectValue />
           </SelectTrigger>
@@ -584,7 +588,11 @@ function EventLogCard({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Select value={feature} onValueChange={onFeature}>
+          <Select
+            value={feature}
+            onValueChange={onFeature}
+            items={{ all: "All features", ...Object.fromEntries(features.map((f) => [f, featureLabel(f)])) }}
+          >
             <SelectTrigger className="w-44" aria-label="Filter by feature">
               <SelectValue placeholder="All features" />
             </SelectTrigger>
@@ -597,7 +605,11 @@ function EventLogCard({
               ))}
             </SelectContent>
           </Select>
-          <Select value={status} onValueChange={onStatus}>
+          <Select
+            value={status}
+            onValueChange={onStatus}
+            items={{ all: "All statuses", success: "Succeeded", failed: "Failed" }}
+          >
             <SelectTrigger className="w-36" aria-label="Filter by status">
               <SelectValue placeholder="All statuses" />
             </SelectTrigger>
