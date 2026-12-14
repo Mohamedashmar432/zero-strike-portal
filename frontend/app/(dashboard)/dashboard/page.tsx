@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 import {
   getDashboardStats,
   type PostureCoverage,
@@ -127,6 +128,7 @@ function ExposureBand({
 }
 
 export default function DashboardPage() {
+  const { user } = useAuth();
   const { data, isLoading } = useQuery({
     queryKey: ["dashboard", "stats"],
     queryFn: getDashboardStats,
@@ -211,10 +213,13 @@ export default function DashboardPage() {
           title="Security Posture"
           description="Continuous SAST coverage, vulnerability distribution, and live scan activity."
           actions={
-            <Button nativeButton={false} render={<Link href="/projects" />} size="lg">
-              <Plus className="size-4" />
-              Add Project
-            </Button>
+            // The server refuses project creation for an auditor, so the button is absent for them.
+            user?.role === "auditor" ? undefined : (
+              <Button nativeButton={false} render={<Link href="/projects" />} size="lg">
+                <Plus className="size-4" />
+                Add Project
+              </Button>
+            )
           }
         />
       </div>
